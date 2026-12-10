@@ -1,7 +1,8 @@
 {
   "type": "module",
   "scripts": {
-    "prestart": "npm install",
+    "render:build": "npm ci --foreground-scripts && npm_config_build_from_source=true npm rebuild sqlite3 --foreground-scripts && npm run verify:sqlite",
+    "verify:sqlite": "node scripts/verify-sqlite.js",
     "start": "node src/server.js",
     "dev": "node --watch --env-file=.env src/server.js",
     "test": "node --test",
