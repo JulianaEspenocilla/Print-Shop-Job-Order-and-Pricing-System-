@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pricing Rules | Print Shop</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+  <header class="bg-blue-700 text-white shadow">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div><h1 class="text-xl font-bold">Print Shop · Admin</h1></div>
+      <nav class="flex flex-wrap gap-2 text-sm" aria-label="Administrator navigation">
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-dashboard.html">Overview</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/manage-orders.html">Orders</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-services.html">Services</a>
+        <a class="rounded bg-blue-600 px-3 py-2" href="/admin-pricing.html">Pricing rules</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-users.html">Customers</a>
+        <button id="logoutButton" class="rounded bg-white/15 px-3 py-2 hover:bg-white/25">Log out</button>
+      </nav>
+    </div>
+  </header>
+  <main class="mx-auto max-w-7xl px-5 py-8">
+    <div class="mb-6"><h2 class="text-3xl font-bold">Pricing rules</h2></div>
+    <div class="grid gap-6 lg:grid-cols-[380px_1fr]">
+      <section class="h-fit rounded-xl bg-white p-5 shadow-sm">
+        <h3 id="formTitle" class="text-xl font-bold">Add a pricing rule</h3>
+        <p id="formMessage" class="my-3 text-sm" role="status" aria-live="polite"></p>
+        <form id="pricingForm" class="space-y-3">
+          <input name="id" type="hidden">
+          <label class="block text-sm font-medium">Service
+            <select name="serviceId" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5"></select>
+          </label>
+          <input name="ruleKey" type="hidden">
+          <label class="block text-sm font-medium">Pricing option
+            <input name="pricingOption" required minlength="2" maxlength="60" placeholder="Black and White, Colored, A4, Glossy" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5">
+            <span class="mt-1 block text-xs text-slate-500">Enter one option customers select, such as A4, Black and White, or Glossy.</span>
+          </label>
+          <label class="block text-sm font-medium">Pricing name
+            <input name="label" required minlength="2" maxlength="100" placeholder="A4 Black and White Printing" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5">
+          </label>
+          <label class="block text-sm font-medium">Price (PHP)
+            <input name="amount" type="number" required min="0" max="1000000" step="0.01" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5">
+          </label>
+          <label class="block text-sm font-medium">How the charge applies
+            <select name="calculation" class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5">
+              <option value="flat">Per order</option>
+              <option value="per_page">Per page</option>
+              <option value="per_copy">Per copy</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-2 text-sm"><input name="isActive" type="checkbox" checked> Active</label>
+          <div class="flex gap-2">
+            <button class="flex-1 rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white hover:bg-blue-800">Save rule</button>
+            <button id="cancelEdit" type="button" class="hidden rounded-lg border px-4 py-2.5">Cancel</button>
+          </div>
+        </form>
+      </section>
+      <section class="min-w-0 rounded-xl bg-white p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div><h3 class="text-xl font-bold">Configured pricing rules</h3></div>
+          <button id="reloadButton" class="rounded-lg border px-3 py-2">Refresh</button>
+        </div>
+        <p id="listMessage" class="my-3 text-sm text-red-700" role="status" aria-live="polite"></p>
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[780px] text-left text-sm">
+            <thead class="border-b bg-slate-50 text-slate-600"><tr><th class="p-3">Service</th><th class="p-3">Pricing Option</th><th class="p-3">Price</th><th class="p-3">Charge Basis</th><th class="p-3">Status</th><th class="p-3">Actions</th></tr></thead>
+            <tbody id="ruleRows"><tr><td colspan="6" class="p-4 text-slate-500">Loading pricing rules…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="/admin-common.js"></script>
+  <script>
+    const form = document.getElementById("pricingForm");
+    let services = [];
+    let rules = [];
+
+    function makeRuleKey(option) {
+      const key = option.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+      if (["colored", "colour", "coloured"].includes(key)) return "color";
+      if (["a4", "a3", "letter", "legal"].includes(key)) return `size_${key}`;
+      if (["standard", "glossy", "matte", "photo", "cardstock"].includes(key)) return `paper_${key}`;
+      return key;
+    }
+
+    function optionLabel(ruleKey) {
+      const key = ruleKey.replace(/^(size|paper)_/, "");
+      if (key === "black_white" || key === "blackwhite" || key === "bw") return "Black and White";
+      if (key === "color" || key === "colour") return "Colored";
+      return key.replaceAll("_", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+    }
+
+    async function loadData() {
+      const message = document.getElementById("listMessage");
+      message.textContent = "";
+      try {
+        const [serviceResult, ruleResult] = await Promise.all([
+          Admin.api("/api/services/manage"),
+          Admin.api("/api/pricing/manage")
+        ]);
+        services = serviceResult.services;
+        rules = ruleResult.pricingRules;
+        const select = form.elements.serviceId;
+        const selected = select.value;
+        select.replaceChildren();
+        for (const service of services.filter((item) => item.isAvailable)) {
+          const option = document.createElement("option");
+          option.value = service.id;
+          option.textContent = service.name;
+          select.append(option);
+        }
+        const editingRule = rules.find((rule) => String(rule.id) === form.elements.id.value);
+        if (editingRule && !services.some((service) => service.id === editingRule.serviceId && service.isAvailable)) {
+          const unavailable = services.find((service) => service.id === editingRule.serviceId);
+          if (unavailable) {
+            const option = document.createElement("option");
+            option.value = unavailable.id;
+            option.textContent = `${unavailable.name} (unavailable; existing rule)`;
+            select.append(option);
+          }
+        }
+        if (editingRule) select.value = String(editingRule.serviceId);
+        else if (services.some((service) => String(service.id) === selected)) select.value = selected;
+        renderRules();
+      } catch (error) {
+        message.textContent = error.message;
+      }
+    }
+
+    function renderRules() {
+      const body = document.getElementById("ruleRows");
+      body.replaceChildren();
+      if (!rules.length) {
+        const row = document.createElement("tr");
+        row.innerHTML = '<td colspan="6" class="p-4 text-slate-500">No pricing rules have been added.</td>';
+        body.append(row);
+        return;
+      }
+      for (const rule of rules) {
+        const row = document.createElement("tr");
+        row.className = "border-b last:border-0";
+        const values = [
+          rule.serviceName,
+          optionLabel(rule.ruleKey),
+          Admin.money(rule.amount),
+          rule.calculation === "flat" ? "Per order" :
+            rule.calculation === "per_page" ? "Per page" :
+              rule.calculation === "per_copy" ? "Per copy" : "Multiplier (existing rule)",
+          rule.isActive ? "Active" : "Inactive"
+        ];
+        for (const [index, value] of values.entries()) {
+          const cell = document.createElement("td");
+          cell.className = "p-3";
+          cell.textContent = value;
+          if (index === 1) {
+            const displayName = document.createElement("span");
+            displayName.className = "mt-1 block text-xs text-slate-500";
+            displayName.textContent = rule.label;
+            cell.append(displayName);
+          }
+          row.append(cell);
+        }
+        const actions = document.createElement("td");
+        actions.className = "space-x-2 p-3";
+        const edit = document.createElement("button");
+        edit.className = "rounded bg-blue-50 px-3 py-1.5 text-blue-800";
+        edit.textContent = "Edit";
+        edit.addEventListener("click", () => startEdit(rule));
+        const toggle = document.createElement("button");
+        toggle.className = "rounded border px-3 py-1.5 text-slate-700";
+        toggle.textContent = rule.isActive ? "Deactivate" : "Activate";
+        toggle.addEventListener("click", () => toggleRule(rule));
+        actions.append(edit, toggle);
+        row.append(actions);
+        body.append(row);
+      }
+    }
+
+    function startEdit(rule) {
+      form.elements.id.value = rule.id;
+      form.elements.serviceId.value = rule.serviceId;
+      form.elements.ruleKey.value = rule.ruleKey;
+      form.elements.pricingOption.value = optionLabel(rule.ruleKey);
+      if (rule.calculation === "multiplier" &&
+          ![...form.elements.calculation.options].some((option) => option.value === "multiplier")) {
+        form.elements.calculation.add(new Option("Multiplier (existing rule)", "multiplier"));
+      }
+      form.elements.label.value = rule.label;
+      form.elements.amount.value = rule.amount;
+      form.elements.calculation.value = rule.calculation;
+      form.elements.isActive.checked = rule.isActive;
+      document.getElementById("formTitle").textContent = "Edit pricing rule";
+      document.getElementById("cancelEdit").classList.remove("hidden");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    async function toggleRule(rule) {
+      try {
+        await Admin.api(`/api/pricing/${rule.id}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            serviceId: rule.serviceId,
+            ruleKey: rule.ruleKey,
+            label: rule.label,
+            amount: rule.amount,
+            calculation: rule.calculation,
+            isActive: !rule.isActive
+          })
+        });
+        await loadData();
+      } catch (error) {
+        document.getElementById("listMessage").textContent = error.message;
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const id = form.elements.id.value;
+      const pricingOption = form.elements.pricingOption.value.trim();
+      const existingKey = id ? form.elements.ruleKey.value : "";
+      const ruleKey = id && optionLabel(existingKey) === pricingOption
+        ? existingKey
+        : makeRuleKey(pricingOption);
+      if (ruleKey.length < 2 || ruleKey.length > 60) {
+        Admin.showMessage(document.getElementById("formMessage"), "Pricing option must contain 2–60 letters or numbers.", true);
+        return;
+      }
+      const payload = {
+        serviceId: Number(form.elements.serviceId.value),
+        ruleKey,
+        label: form.elements.label.value,
+        amount: Number(form.elements.amount.value),
+        calculation: form.elements.calculation.value,
+        isActive: form.elements.isActive.checked
+      };
+      try {
+        await Admin.api(id ? `/api/pricing/${id}` : "/api/pricing", {
+          method: id ? "PUT" : "POST",
+          body: JSON.stringify(payload)
+        });
+        form.reset();
+        form.elements.id.value = "";
+        form.elements.calculation.querySelector('option[value="multiplier"]')?.remove();
+        form.elements.isActive.checked = true;
+        document.getElementById("formTitle").textContent = "Add a pricing rule";
+        document.getElementById("cancelEdit").classList.add("hidden");
+        Admin.showMessage(document.getElementById("formMessage"), "Pricing rule saved.");
+        await loadData();
+      } catch (error) {
+        Admin.showMessage(document.getElementById("formMessage"), error.message, true);
+      }
+    });
+    document.getElementById("cancelEdit").addEventListener("click", () => {
+      form.reset();
+      form.elements.id.value = "";
+      form.elements.calculation.querySelector('option[value="multiplier"]')?.remove();
+      form.elements.isActive.checked = true;
+      document.getElementById("formTitle").textContent = "Add a pricing rule";
+      document.getElementById("cancelEdit").classList.add("hidden");
+    });
+    document.getElementById("reloadButton").addEventListener("click", loadData);
+    document.getElementById("logoutButton").addEventListener("click", Admin.logout);
+    (async () => { try { if (await Admin.requireAdmin()) await loadData(); } catch (error) {
+      document.getElementById("listMessage").textContent = error.message;
+    } })();
+  </script>
+</body>
+</html>

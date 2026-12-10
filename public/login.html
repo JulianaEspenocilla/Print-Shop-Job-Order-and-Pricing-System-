@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Sign in | Print Shop</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/app.css">
+</head>
+
+<body class="bg-slate-100">
+
+<div class="min-h-screen flex items-center justify-center">
+
+    <div class="bg-white shadow-xl rounded-xl p-8 w-full max-w-md">
+
+        <h1 class="text-3xl font-bold text-center text-blue-600 mb-6">
+            Print Shop System
+        </h1>
+
+        <form id="loginForm">
+            <p id="formMessage" class="mb-4 text-sm text-center" role="status" aria-live="polite"></p>
+
+            <div class="mb-4">
+
+                <label class="block mb-2">
+                    Email
+                </label>
+
+                <input
+                    type="email"
+                    id="email"
+                    class="w-full border rounded-lg p-3"
+                    required
+                >
+
+            </div>
+
+            <div class="mb-6">
+
+                <label class="block mb-2">
+                    Password
+                </label>
+
+                <input
+                    type="password"
+                    id="password"
+                    class="w-full border rounded-lg p-3"
+                    autocomplete="current-password"
+                    required
+                >
+
+            </div>
+
+            <button
+                id="loginButton"
+                type="submit"
+                class="w-full bg-blue-600 text-white p-3 rounded-lg">
+
+                Login
+
+            </button>
+
+        </form>
+
+        <p class="text-center mt-4">
+
+            No account?
+
+            <a
+              href="register.html"
+              class="text-blue-600 font-semibold">
+
+                Register Here
+
+            </a>
+
+        </p>
+
+    </div>
+
+</div>
+
+<script>
+document.getElementById("loginForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = document.getElementById("formMessage");
+    const button = document.getElementById("loginButton");
+    message.textContent = "";
+    button.disabled = true;
+    button.textContent = "Signing in…";
+
+    try {
+        const response = await fetch("/api/users/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                email: document.getElementById("email").value,
+                password: document.getElementById("password").value
+            })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Unable to sign in.");
+
+        localStorage.setItem("token", data.token);
+        localStorage.setItem("userId", data.user.id);
+        localStorage.setItem("userRole", data.user.role);
+        localStorage.setItem("userName", data.user.name);
+        window.location.href = data.user.role === "admin"
+            ? "/admin-dashboard.html"
+            : data.user.role === "staff" ? "/staff-dashboard.html" : "/dashboard.html";
+    } catch (error) {
+        message.className = "mb-4 text-sm text-center text-red-600";
+        message.textContent = error.message || "Unable to connect. Please try again.";
+    } finally {
+        button.disabled = false;
+        button.textContent = "Login";
+    }
+});
+</script>
+
+</body>
+</html>

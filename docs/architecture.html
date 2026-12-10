@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>System Architecture | Print Shop Job Order and Pricing System</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg:#f3f6fb; --surface:#fff; --ink:#17243b; --muted:#53647c;
+      --line:#d8e1ed; --shadow:0 8px 24px #243b5810;
+      --user:#e9f1ff; --hosting:#e8f7f4; --front:#edf4ff;
+      --back:#f2edff; --data:#fff5e5; --external:#fff0ed;
+      --link:#244e8a; --good:#126c42; --sim:#805200; --planned:#596579;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg:#101827; --surface:#182438; --ink:#edf3fc; --muted:#b0bfd3;
+      --line:#33435a; --shadow:0 8px 24px #0003;
+      --user:#1b3150; --hosting:#173c3a; --front:#1a3150;
+      --back:#30294b; --data:#41351e; --external:#462923;
+      --link:#a9c8ff; --good:#8bdfb0; --sim:#ffdb83; --planned:#c0cadd;
+    }
+    @media (prefers-color-scheme:dark) {
+      :root:not([data-theme="light"]) { color-scheme:dark; }
+    }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif }
+    main { width:min(1120px,calc(100% - 32px)); margin:34px auto 64px }
+    header,.section,.layer,.pipeline-step,.flow,.note { background:var(--surface); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow) }
+    header { padding:28px clamp(20px,5vw,48px); position:relative }
+    h1 { max-width:800px; font-size:clamp(1.8rem,4vw,2.8rem); line-height:1.12; margin:0 0 12px }
+    h2 { margin:0 0 18px; font-size:1.45rem }
+    h3 { margin:0 0 8px; font-size:1rem }
+    p { margin:8px 0; color:var(--muted) }
+    .theme { position:absolute; right:20px; top:20px; padding:8px 12px; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--ink); cursor:pointer }
+    .legend,.items,.swatches { display:flex; flex-wrap:wrap; gap:8px }
+    .legend { margin-top:18px }
+    .badge { display:inline-flex; align-items:center; border:1px solid currentColor; border-radius:999px; padding:2px 9px; font-size:.76rem; font-weight:700; white-space:nowrap }
+    .live {color:var(--good)} .sim {color:var(--sim)} .inactive {color:var(--muted)} .planned {color:var(--planned)}
+    .section { margin-top:22px; padding:24px clamp(16px,3vw,30px) }
+    .diagram { display:grid; gap:0 }
+    .layer { padding:18px; border-left:6px solid var(--layer-accent); background:var(--layer-bg); box-shadow:none }
+    .layer.users {--layer-bg:var(--user);--layer-accent:#3b72c4}
+    .layer.hosting {--layer-bg:var(--hosting);--layer-accent:#238477}
+    .layer.front {--layer-bg:var(--front);--layer-accent:#326dc3}
+    .layer.back {--layer-bg:var(--back);--layer-accent:#7152a5}
+    .layer.data {--layer-bg:var(--data);--layer-accent:#a66e17}
+    .layer.external {--layer-bg:var(--external);--layer-accent:#bb5841}
+    .layer-title { display:flex; align-items:center; gap:10px; margin-bottom:12px }
+    .layer-title h3 { margin:0; font-size:1.08rem }
+    .layer-title span {color:var(--muted);font-size:.84rem}
+    .items { display:grid; grid-template-columns:repeat(auto-fit,minmax(205px,1fr)) }
+    .item { min-width:0; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--surface) }
+    .item p { font-size:.9rem; margin:4px 0 0 }
+    .connector { display:flex; align-items:center; justify-content:center; gap:10px; min-height:54px; text-align:center; color:var(--link); font-size:.88rem; font-weight:650 }
+    .connector .arrow { font-size:1.45rem; line-height:1 }
+    .pipeline { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:24px; align-items:stretch }
+    .pipeline-step { padding:16px; position:relative }
+    .pipeline-step:not(:last-child)::after { content:"\2192"; position:absolute; right:-21px; top:35%; color:var(--link); font-weight:800; font-size:1.25rem }
+    ol { padding-left:1.5rem; margin:8px 0 0 }
+    li { padding:0 0 9px 4px; color:var(--muted) }
+    li strong { color:var(--ink) }
+    .flows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:16px }
+    .flow { padding:20px }
+    .note { padding:16px 18px; box-shadow:none; margin-top:14px }
+    .swatch { display:inline-flex; align-items:center; gap:7px; color:var(--muted); font-size:.9rem; margin:5px 12px 5px 0 }
+    .dot { width:14px;height:14px;border-radius:4px;background:var(--c);border:1px solid var(--line) }
+    .compare-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px }
+    .compare-card { min-width:0;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface) }
+    .compare-card img { display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg) }
+    .compare-card h3 { margin-bottom:5px }
+    .compare-table-wrap { max-width:100%;overflow-x:auto }
+    .compare-table { width:100%;border-collapse:collapse;font-size:.87rem }
+    .compare-table th,.compare-table td { padding:10px;border:1px solid var(--line);text-align:left;vertical-align:top }
+    .compare-table th { background:var(--bg);color:var(--ink) }
+    code { color:var(--link); overflow-wrap:anywhere }
+    footer { text-align:center; color:var(--muted); font-size:.85rem; padding:22px }
+    @media(max-width:720px) {
+      main { width:min(100% - 20px,620px); margin:12px auto 36px }
+      header { padding:68px 18px 22px }
+      .theme {top:14px;right:14px}
+      .section {padding:18px 14px}
+      .pipeline,.flows {grid-template-columns:1fr}
+      .pipeline-step:not(:last-child)::after {content:"\2193";right:50%;top:auto;bottom:-25px;z-index:1}
+      .pipeline {gap:14px}
+      .connector {min-height:46px;flex-direction:column;gap:0}
+      .connector .arrow {transform:rotate(90deg)}
+      .items {grid-template-columns:1fr}
+      .compare-grid {grid-template-columns:1fr}
+    }
+    @media print {
+      body {background:#fff;color:#111}
+      .theme {display:none}
+      header,.section,.layer,.flow,.pipeline-step {box-shadow:none;break-inside:avoid}
+    }
+  </style>
+</head>
+<body>
+<main>
+<header>
+  <button class="theme" id="theme-toggle" type="button" aria-label="Switch color theme">Dark mode</button>
+  <h1>Print Shop Job Order and Pricing System</h1>
+  <p>This system lets customers choose printing services, submit job orders and print files, and track order and payment status. Admins manage the shop, while Staff handle assigned orders and production updates.</p>
+  <h2 style="font-size:1rem;margin:18px 0 8px">Status Legend</h2>
+  <div class="legend" aria-label="Status legend">
+    <span class="badge live">Live - built and running locally</span>
+    <span class="badge inactive">Inactive - set up but not switched on</span>
+    <span class="badge sim">Simulated - test or demonstration use</span>
+    <span class="badge planned">Planned - not implemented</span>
+  </div>
+  <p><small>The project code includes these local features. A public production deployment was not verified.</small></p>
+</header>
+<section class="section" aria-labelledby="architecture-heading">
+  <h2 id="architecture-heading">Layered System Architecture</h2>
+  <div class="diagram">
+    <article class="layer users"><div class="layer-title"><h3>Layer 1: Users</h3><span>Three account roles</span></div><div class="items">
+      <div class="item"><h3>Customer <span class="badge live">Live</span></h3><p>Signs in, chooses a service, places orders, uploads print files, and checks order and payment status.</p></div>
+      <div class="item"><h3>Staff <span class="badge live">Live</span></h3><p>Views assigned orders, downloads their print files, and updates production status.</p></div>
+      <div class="item"><h3>Admin / Shop Owner <span class="badge live">Live</span></h3><p>Manages services, prices, customers, Staff accounts, orders, payments, and reports.</p></div>
+    </div></article>
+    <div class="connector"><span class="arrow">&darr;</span><span>Users open pages. Login and role checks protect private requests.</span></div>
+    <article class="layer hosting"><div class="layer-title"><h3>Layer 2: Hosting and Delivery</h3><span>Where the system runs</span></div><div class="items">
+      <div class="item"><h3>Local Node.js server <span class="badge live">Live locally</span></h3><p>Runs with <code>npm start</code> or <code>npm run dev</code>; port 3000 is the default.</p></div>
+      <div class="item"><h3>GitHub <span class="badge planned">Not verified</span></h3><p>No repository remote or GitHub setup was found in this project folder.</p></div>
+      <div class="item"><h3>Deployment host and live URL <span class="badge planned">Not verified</span></h3><p>No deployment configuration or public system URL was found. Railway is not confirmed.</p></div>
+    </div></article>
+    <div class="connector"><span class="arrow">&darr;</span><span>Browser loads pages from Express and exchanges HTTPS or HTTP JSON requests with its API.</span></div>
+    <article class="layer front"><div class="layer-title"><h3>Layer 3: Frontend</h3><span>HTML pages, CSS, and JavaScript in the browser</span></div><div class="items">
+      <div class="item"><h3>Login and registration <span class="badge live">Live</span></h3><p><code>login.html</code> and <code>register.html</code>.</p></div>
+      <div class="item"><h3>Customer pages <span class="badge live">Live</span></h3><p>Dashboard, services, create order, My Orders, order details, payment, and pickup QR.</p></div>
+      <div class="item"><h3>Staff pages <span class="badge live">Live</span></h3><p>Staff dashboard for assigned orders, production status, and attachment downloads.</p></div>
+      <div class="item"><h3>Admin pages <span class="badge live">Live</span></h3><p>Dashboard, job orders, Staff and users, services, pricing, payments, reports, and settings.</p></div>
+      <div class="item"><h3>UI tools <span class="badge live">Live</span></h3><p>CSS styles pages. Several pages load Tailwind CSS from a CDN; browser JavaScript handles page actions.</p></div>
+    </div></article>
+    <div class="connector"><span class="arrow">&darr;</span><span>Pages send JSON requests. Login tokens identify the signed-in user and role.</span></div>
+    <article class="layer back"><div class="layer-title"><h3>Layer 4: Backend</h3><span>Node.js and Express.js in <code>src/</code></span></div><div class="items">
+      <div class="item"><h3>App and server <span class="badge live">Live</span></h3><p><code>src/app.js</code> connects routes and serves pages. <code>src/server.js</code> starts Express and the database.</p></div>
+      <div class="item"><h3>Routes and access checks <span class="badge live">Live</span></h3><p>Routes handle users, services, pricing, Admin, Customer, Staff, orders, payments, and email. Middleware checks login and role.</p></div>
+      <div class="item"><h3>Controllers and services <span class="badge live">Live</span></h3><p>Controllers handle requests; services perform order, account, pricing, payment, and email work.</p></div>
+      <div class="item"><h3>Production workflow <span class="badge live">Live</span></h3><p>Admin assigns work. Staff can start assigned Approved orders and mark In Progress orders Ready for Pickup. Admin handles later actions.</p></div>
+    </div></article>
+    <div class="connector"><span class="arrow">&darr;</span><span>Backend services read and save records with SQL, including uploaded file data.</span></div>
+    <article class="layer data"><div class="layer-title"><h3>Layer 5: Data</h3><span>SQLite database: <code>printshop.db</code></span></div><div class="items">
+      <div class="item"><h3><code>users</code> <span class="badge live">Live</span></h3><p>Admin, Staff, and Customer accounts and roles.</p></div>
+      <div class="item"><h3><code>services</code>, <code>pricing_rules</code> <span class="badge live">Live</span></h3><p>Printing services and their price rules.</p></div>
+      <div class="item"><h3><code>job_orders</code>, <code>order_items</code> <span class="badge live">Live</span></h3><p>Order details, print choices, saved prices, assignment, and status.</p></div>
+      <div class="item"><h3><code>uploaded_files</code> <span class="badge live">Live</span></h3><p>Original file names and file data linked to the correct order.</p></div>
+      <div class="item"><h3><code>payments</code> <span class="badge live">Live</span></h3><p>Payment amount, provider reference, checkout link, and status.</p></div>
+      <div class="item"><h3>Other tables <span class="badge live">Live</span></h3><p><code>claim_codes</code>, <code>notifications</code>, <code>order_status_history</code>, and <code>system_settings</code>.</p></div>
+    </div></article>
+    <div class="connector"><span class="arrow">&darr;</span><span>The backend calls external services when the related feature is used.</span></div>
+    <article class="layer external"><div class="layer-title"><h3>Layer 6: External APIs and Payment Provider</h3><span>Connected services</span></div><div class="items">
+      <div class="item"><h3>Xendit <span class="badge sim">Simulated</span></h3><p>Payment setup accepts sandbox credentials and creates test checkout invoices. Production payments are not configured in the code.</p></div>
+      <div class="item"><h3>Xendit webhook <span class="badge sim">Simulated</span></h3><p>The callback checks a secret token and payment details before saving verified updates. Public delivery was not verified.</p></div>
+      <div class="item"><h3>Resend email <span class="badge inactive">Configuration dependent</span></h3><p>Code sends order-completion email if a Resend API key is configured. Live email delivery was not verified.</p></div>
+      <div class="item"><h3>QR Server <span class="badge inactive">External dependency</span></h3><p>The system saves a QR payload using this service's URL format for pickup codes.</p></div>
+    </div></article>
+  </div>
+</section>
+<section class="section"><h2>Build and Deployment Pipeline</h2><p>The project can run locally. Automatic deployment was not found in the project setup.</p><div class="pipeline">
+  <article class="pipeline-step"><h3>1. Local development</h3><p>Run <code>npm run dev</code> or <code>npm start</code>.</p><span class="badge live">Available</span></article>
+  <article class="pipeline-step"><h3>2. GitHub</h3><p>A repository connection was not verified.</p><span class="badge planned">Not verified</span></article>
+  <article class="pipeline-step"><h3>3. Build / deployment host</h3><p>No build or hosting platform configuration was found.</p><span class="badge planned">Not verified</span></article>
+  <article class="pipeline-step"><h3>4. Live system URL</h3><p>No deployed public URL was found in the project files.</p><span class="badge planned">Not verified</span></article>
+</div><div class="note"><strong>Local address:</strong> <code>http://localhost:3000</code>. It works on the computer running the server. The app serves this page at <code>/architecture</code>.</div></section>
+<section class="section"><h2>Key Runtime Flows</h2><div class="flows">
+  <article class="flow"><h3>Flow 1: Customer places an order</h3><ol><li><strong>Sign in:</strong> Customer logs in; the backend checks the account.</li><li><strong>Choose:</strong> Customer picks a service and configured price option.</li><li><strong>Enter details:</strong> Customer provides print specifications and instructions.</li><li><strong>Submit:</strong> Browser sends the order to the Customer API.</li><li><strong>Validate and price:</strong> Backend checks the choices and calculates the order price.</li><li><strong>Save:</strong> Order, item details, and initial status history are saved in SQLite.</li><li><strong>Upload:</strong> Print files are stored and linked to that order.</li><li><strong>Process:</strong> Admin reviews and assigns the order. Assigned Staff can view it and update production status.</li></ol></article>
+  <article class="flow"><h3>Flow 2: Staff handles assigned production</h3><ol><li><strong>Sign in:</strong> Staff uses the existing login page.</li><li><strong>Load work:</strong> Staff API returns orders assigned to that account only.</li><li><strong>Open files:</strong> Protected downloads allow Staff to access files for assigned orders.</li><li><strong>Start work:</strong> Staff can move an assigned Approved order to In Progress.</li><li><strong>Finish work:</strong> Staff can move an In Progress order to Ready for Pickup.</li><li><strong>Record status:</strong> Backend updates the same order and adds a status-history entry.</li><li><strong>Admin follow-up:</strong> Admin sees the new status and handles the remaining order steps.</li></ol></article>
+  <article class="flow"><h3>Flow 3: Xendit sandbox payment</h3><ol><li><strong>Start:</strong> Customer asks to pay for their own order.</li><li><strong>Create checkout:</strong> Backend saves a pending payment and asks Xendit Sandbox for a test invoice.</li><li><strong>Pay:</strong> Customer uses test checkout; returning to the site alone does not confirm payment.</li><li><strong>Notify:</strong> Xendit can send an update to the webhook route when configured.</li><li><strong>Verify:</strong> Backend checks the callback token, invoice reference, and amount/currency when supplied.</li><li><strong>Save:</strong> Verified payment and order statuses are saved in SQLite.</li><li><strong>Display:</strong> Customer and Admin pages read the stored status. Public webhook delivery was not verified.</li></ol><div class="note"><span class="badge sim">Simulated</span> The project supports sandbox payment flow; production payment operation is not confirmed.</div></article>
+</div></section>
+<section class="section"><h2>Color Legend</h2><div class="swatches"><span class="swatch"><i class="dot" style="--c:var(--user)"></i>Users</span><span class="swatch"><i class="dot" style="--c:var(--hosting)"></i>Hosting and Delivery</span><span class="swatch"><i class="dot" style="--c:var(--front)"></i>Frontend</span><span class="swatch"><i class="dot" style="--c:var(--back)"></i>Backend</span><span class="swatch"><i class="dot" style="--c:var(--data)"></i>Data</span><span class="swatch"><i class="dot" style="--c:var(--external)"></i>External APIs</span></div><div class="note"><strong>Not verified:</strong> No GitHub connection, hosting setup, public live URL, or automatic deployment pipeline could be confirmed from this project folder. No unimplemented product feature is assumed here.</div></section>
+<section class="section" id="ai-slop-comparison" aria-labelledby="comparison-heading">
+  <h2 id="comparison-heading">AI Slop vs. Properly Engineered System</h2>
+  <p>The comparison uses the Create Order workflow. The AI Slop page is a mock-only artifact in the repository’s <code>ai-slop/</code> folder; it is not part of the Express static directory and is not a production page.</p>
+  <h3>Matching screen captures</h3>
+  <div class="compare-grid">
+    <article class="compare-card"><h3>AI Slop — Desktop · 1440 × 1000</h3><img src="/comparison-assets/ai-slop-desktop.png" alt="AI Slop mock print order form at desktop size"></article>
+    <article class="compare-card"><h3>Engineered system — Desktop · 1440 × 1000</h3><img src="/comparison-assets/engineered-desktop.png" alt="Existing Print Shop Create Order page at desktop size"></article>
+    <article class="compare-card"><h3>AI Slop — Mobile · 390 × 844</h3><img src="/comparison-assets/ai-slop-mobile.png" alt="AI Slop mock print order form at mobile size"></article>
+    <article class="compare-card"><h3>Engineered system — Mobile · 390 × 844</h3><img src="/comparison-assets/engineered-mobile.png" alt="Existing Print Shop Create Order page at mobile size"></article>
+  </div>
+  <h3 style="margin-top:22px">Workflow captures · Desktop · 1440 × 1000</h3>
+  <div class="compare-grid">
+    <article class="compare-card"><h3>AI Slop — mock submission</h3><img src="/comparison-assets/ai-slop-workflow.png" alt="AI Slop mock form after its local-only submission message"></article>
+    <article class="compare-card"><h3>Engineered system — saved order</h3><img src="/comparison-assets/engineered-workflow.png" alt="Order details page reached after submitting a test order to a disposable database"></article>
+  </div>
+  <h3 style="margin-top:22px">Observed comparison</h3>
+  <div class="compare-table-wrap"><table class="compare-table">
+    <thead><tr><th>Criteria</th><th>AI Slop</th><th>Properly Engineered System</th></tr></thead>
+    <tbody>
+      <tr><th>Code structure</th><td>One standalone HTML file with inline styles and a local-only submit handler.</td><td>Existing page uses the shared customer helper and calls the existing Express APIs and service logic.</td></tr>
+      <tr><th>Readability</th><td>Small demo, but controls are not connected to a real order model.</td><td>Order form, pricing service, controller, and database responsibilities stay in their existing layers.</td></tr>
+      <tr><th>Validation</th><td>Copies are free text; the upload has no file-type or size restrictions.</td><td>Form constraints are backed by server-side pricing, quantity, and upload validation.</td></tr>
+      <tr><th>Error handling</th><td>Displays “Order placed!” locally without a request or save.</td><td>Uses API responses and shows errors; pricing is rechecked by the server when an order is submitted.</td></tr>
+      <tr><th>Security</th><td>Contains only mock UI and has no authentication or ownership checks; it is not served by Express.</td><td>Customer API routes require a Customer token; server checks prices, order ownership, and uploaded files.</td></tr>
+      <tr><th>Accessibility</th><td>Visible control names are plain text rather than programmatic labels; copy input has no numeric semantics.</td><td>Uses a semantic form, labels wrapping controls, required fields, and a live status message.</td></tr>
+      <tr><th>Responsiveness</th><td>Its small-screen CSS keeps a 760px content width, causing horizontal overflow on a phone.</td><td>Existing responsive layout stacks form and estimate; shared styles adapt navigation and spacing.</td></tr>
+      <tr><th>Performance</th><td>Static and lightweight, but it does not load or save real data; no performance benchmark was run.</td><td>Loads service and price data and requests estimates as needed; no performance benchmark was run.</td></tr>
+      <tr><th>Tests</th><td>Five requirement checks were run; all five failed on observed missing behavior.</td><td>Existing isolated pricing and API tests cover estimate boundaries, order creation, and attachments; full suite results are recorded in the README.</td></tr>
+      <tr><th>Documentation</th><td>One short prompt is saved beside the standalone mock; it has no production integration.</td><td>Existing architecture, README, built-in tests, and API implementation document the real workflow.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><strong>Test record:</strong> AI Slop checks are expected to fail and document the mock’s gaps; they are separate from <code>npm test</code>. Engineered tests use the built-in Node.js test runner and disposable databases. See the repository README for the recorded commands and actual results.</div>
+</section>
+<footer>Architecture summary based on the current project source files.</footer>
+</main>
+<script>
+  const root = document.documentElement;
+  const toggle = document.getElementById("theme-toggle");
+  const storedTheme = localStorage.getItem("architecture-theme");
+  if (storedTheme === "dark" || storedTheme === "light") root.dataset.theme = storedTheme;
+  else if (window.matchMedia("(prefers-color-scheme: dark)").matches) root.dataset.theme = "dark";
+  function updateThemeButton() {
+    const dark = root.dataset.theme === "dark";
+    toggle.textContent = dark ? "Light mode" : "Dark mode";
+    toggle.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+  }
+  toggle.addEventListener("click", () => {
+    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    localStorage.setItem("architecture-theme", root.dataset.theme);
+    updateThemeButton();
+  });
+  updateThemeButton();
+</script>
+</body>
+</html>

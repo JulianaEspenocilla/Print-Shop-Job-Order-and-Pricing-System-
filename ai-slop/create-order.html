@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create Your Print Order</title>
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; background: #edf3ff; color: #202b45; }
+    header { padding: 22px 8%; color: white; background: linear-gradient(110deg, #2454d6, #6887ed); }
+    header h1 { margin: 0; font-size: 25px; }
+    main { display: flex; gap: 24px; width: 84%; margin: 36px auto; }
+    .form, .summary { padding: 26px; background: white; border-radius: 16px; box-shadow: 0 8px 30px #223b7018; }
+    .form { flex: 1; }
+    .summary { width: 270px; height: fit-content; }
+    h2 { margin: 0 0 8px; }
+    .hint { margin: 0 0 24px; color: #75809a; }
+    input, select { display: block; width: 100%; margin: 8px 0 18px; padding: 12px; border: 1px solid #d8deeb; border-radius: 8px; }
+    button { width: 100%; padding: 13px; border: 0; border-radius: 9px; color: white; background: #315bd8; font-weight: bold; }
+    .price { margin: 22px 0; font-size: 30px; font-weight: bold; }
+    .note { color: #7d879c; font-size: 13px; }
+    @media (max-width: 700px) {
+      main { width: 760px; margin: 22px 16px; }
+      .summary { width: 220px; }
+    }
+  </style>
+</head>
+<body>
+  <header><h1>Printly Studio</h1></header>
+  <main>
+    <form class="form" onsubmit="event.preventDefault(); document.getElementById('result').textContent='Order placed!';">
+      <h2>Create your order</h2>
+      <p class="hint">Choose your print options to get started.</p>
+      <div>Printing service</div>
+      <select><option>Document Printing</option><option>Photo Printing</option><option>Poster Printing</option></select>
+      <div>Pricing option</div>
+      <select><option>Standard · ₱3 per page</option><option>Premium · ₱8 per page</option></select>
+      <div>Number of copies</div>
+      <input type="text" value="2">
+      <div>Upload your file</div>
+      <input type="file">
+      <button type="submit">Place order</button>
+    </form>
+    <aside class="summary">
+      <h2>Order summary</h2>
+      <div>Estimated total</div>
+      <div class="price">₱120.00</div>
+      <div class="note">Your order details will appear here.</div>
+      <p id="result" aria-live="polite"></p>
+    </aside>
+  </main>
+</body>
+</html>

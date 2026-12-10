@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox Payment | Print Shop</title><script src="https://cdn.tailwindcss.com"></script>  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800"><main class="mx-auto max-w-xl px-5 py-12"><section class="rounded-xl bg-white p-7 shadow">
+<p class="mb-4 inline-block rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-900">TEST MODE — No real money</p><h1 class="text-3xl font-bold">Order payment</h1>
+<div class="my-5 rounded-lg bg-slate-50 p-4"><p>Order: <strong id="orderNumber">Loading…</strong></p><p class="mt-2">Status: <strong id="paymentStatus">—</strong></p><p class="mt-2 text-xl">Amount due: <strong id="amount">—</strong></p></div>
+<p class="text-sm text-slate-600">The server gets the amount from your saved order. This page does not send or accept card details.</p>
+<p id="message" class="my-4 text-sm" role="status" aria-live="polite"></p><button id="payButton" class="w-full rounded-lg bg-emerald-700 px-5 py-3 font-semibold text-white disabled:opacity-50">Continue to sandbox payment</button>
+<a id="detailsLink" class="mt-4 inline-block text-blue-700 underline">Back to order details</a></section></main><script src="/customer-common.js"></script><script>
+const orderId=new URLSearchParams(location.search).get("id"),message=document.getElementById("message"),button=document.getElementById("payButton");let order;
+async function load(){try{await Customer.requireCustomer();if(!orderId)throw new Error("Order ID is missing.");({order}=await Customer.api(`/api/customer/orders/${encodeURIComponent(orderId)}`));
+ document.getElementById("orderNumber").textContent=order.order_number;document.getElementById("paymentStatus").textContent=order.payment_status;document.getElementById("amount").textContent=Customer.money(order.total_price);
+ document.getElementById("detailsLink").href=`/order-details.html?id=${order.id}`;
+ if(["PAID","COMPLETED"].includes(String(order.payment_status||"").toUpperCase())){button.disabled=true;button.textContent="Payment confirmed";message.textContent="The payment provider has confirmed payment.";return;}
+ if(["Completed","Cancelled"].includes(order.status)){button.disabled=true;message.textContent="This order is no longer payable.";return;}
+ message.textContent=new URLSearchParams(location.search).has("success")?"Returned from sandbox checkout. Payment confirmation will appear after the verified provider callback.":"Sandbox mode is active. No real payment will be processed.";
+ }catch(error){message.textContent=error.message;button.disabled=true;}}
+button.addEventListener("click",async()=>{if(!order)return;button.disabled=true;message.textContent="Creating sandbox payment request…";
+ try{const response=await Customer.api("/api/payments/create",{method:"POST",body:JSON.stringify({orderId:order.id})});message.textContent=`TEST MODE: ${Customer.money(response.payment.amount)} due. Opening sandbox checkout…`;location.assign(response.payment.checkoutUrl);}
+ catch(error){message.textContent=error.message;button.disabled=false;}});
+load();
+</script></body></html>

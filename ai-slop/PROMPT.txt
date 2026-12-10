@@ -1,0 +1,1 @@
+Create a standalone print-shop order form with a service, pricing option, copies, file upload, estimated total, and submit button. Use mock data only.

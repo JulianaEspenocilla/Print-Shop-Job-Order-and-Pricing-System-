@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Services Management | Print Shop</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+  <header class="bg-blue-700 text-white shadow">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div><h1 class="text-xl font-bold">Print Shop · Admin</h1></div>
+      <nav class="flex flex-wrap gap-2 text-sm" aria-label="Administrator navigation">
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-dashboard.html">Overview</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/manage-orders.html">Orders</a>
+        <a class="rounded bg-blue-600 px-3 py-2" href="/admin-services.html">Services</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-pricing.html">Pricing rules</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-users.html">Customers</a>
+        <button id="logoutButton" class="rounded bg-white/15 px-3 py-2 hover:bg-white/25">Log out</button>
+      </nav>
+    </div>
+  </header>
+  <main class="mx-auto max-w-7xl px-5 py-8">
+    <div class="mb-6"><h2 class="text-3xl font-bold">Printing services</h2></div>
+    <div class="grid gap-6 lg:grid-cols-[380px_1fr]">
+      <section class="h-fit rounded-xl bg-white p-5 shadow-sm">
+        <h3 id="formTitle" class="text-xl font-bold">Add a service</h3>
+        <p id="formMessage" class="my-3 text-sm" role="status" aria-live="polite"></p>
+        <form id="serviceForm" class="space-y-3">
+          <input type="hidden" name="id">
+          <label class="block text-sm font-medium">Service name
+            <input name="name" required minlength="2" maxlength="120" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5">
+          </label>
+          <label class="block text-sm font-medium">Description
+            <textarea name="description" maxlength="1000" rows="3" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5"></textarea>
+          </label>
+          <label class="flex items-center gap-2 text-sm"><input name="isAvailable" type="checkbox" checked> Available to customers</label>
+          <div class="flex gap-2">
+            <button class="flex-1 rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white hover:bg-blue-800">Save service</button>
+            <button id="cancelEdit" type="button" class="hidden rounded-lg border px-4 py-2.5">Cancel edit</button>
+          </div>
+        </form>
+      </section>
+      <section class="min-w-0 rounded-xl bg-white p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div><h3 class="text-xl font-bold">Service catalog</h3></div>
+          <input id="serviceSearch" type="search" placeholder="Search services" class="rounded-lg border border-slate-300 px-3 py-2">
+        </div>
+        <p id="listMessage" class="my-3 text-sm text-red-700" role="status" aria-live="polite"></p>
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[620px] text-left text-sm">
+            <thead class="border-b bg-slate-50 text-slate-600"><tr><th class="p-3">Service Name</th><th class="p-3">Description</th><th class="p-3">Status</th></tr></thead>
+            <tbody id="serviceRows"><tr><td colspan="3" class="p-4 text-slate-500">Loading services…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="/admin-common.js"></script>
+  <script>
+    const form = document.getElementById("serviceForm");
+    let services = [];
+
+    function showServices() {
+      const filter = document.getElementById("serviceSearch").value.trim().toLowerCase();
+      const body = document.getElementById("serviceRows");
+      body.replaceChildren();
+      const visible = services.filter((service) =>
+        `${service.name} ${service.description}`.toLowerCase().includes(filter)
+      );
+      if (!visible.length) {
+        const row = document.createElement("tr");
+        row.innerHTML = '<td colspan="3" class="p-4 text-slate-500">No matching services.</td>';
+        body.append(row);
+        return;
+      }
+      for (const service of visible) {
+        const row = document.createElement("tr");
+        row.className = "border-b last:border-0";
+        const nameCell = document.createElement("td");
+        nameCell.className = "p-3";
+        const title = document.createElement("p");
+        title.className = "font-semibold";
+        title.textContent = service.name;
+        const edit = document.createElement("button");
+        edit.className = "ml-2 rounded bg-blue-50 px-2 py-1 text-xs text-blue-800";
+        edit.textContent = "Edit";
+        edit.addEventListener("click", () => editService(service));
+        nameCell.append(title, edit);
+        const description = document.createElement("td");
+        description.className = "p-3 text-slate-600";
+        description.textContent = service.description || "—";
+        const availability = document.createElement("td");
+        availability.className = "p-3";
+        const statusText = document.createElement("span");
+        statusText.className = service.isAvailable ? "mr-2 text-emerald-700" : "mr-2 text-slate-500";
+        statusText.textContent = service.isAvailable ? "Available" : "Unavailable";
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "rounded border px-2 py-1 text-xs";
+        toggle.textContent = service.isAvailable ? "Set unavailable" : "Set available";
+        toggle.addEventListener("click", () => setAvailability(service, !service.isAvailable));
+        availability.append(statusText, toggle);
+        row.append(nameCell, description, availability);
+        body.append(row);
+      }
+    }
+
+    async function loadServices() {
+      try {
+        const result = await Admin.api("/api/services/manage");
+        services = result.services;
+        showServices();
+      } catch (error) {
+        document.getElementById("listMessage").textContent = error.message;
+      }
+    }
+
+    function editService(service) {
+      form.elements.id.value = service.id;
+      form.elements.name.value = service.name;
+      form.elements.description.value = service.description;
+      form.elements.isAvailable.checked = service.isAvailable;
+      document.getElementById("formTitle").textContent = "Edit service";
+      document.getElementById("cancelEdit").classList.remove("hidden");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function servicePayload(service, overrides = {}) {
+      return {
+        name: overrides.name ?? service?.name ?? "",
+        description: overrides.description ?? service?.description ?? "",
+        basePrice: service?.basePrice ?? 0,
+        sizes: service?.sizes ?? [],
+        paperTypes: service?.paperTypes ?? [],
+        options: service?.options ?? [],
+        isAvailable: overrides.isAvailable ?? service?.isAvailable ?? true
+      };
+    }
+
+    async function setAvailability(service, isAvailable) {
+      try {
+        await Admin.api(`/api/services/${service.id}`, {
+          method: "PUT",
+          body: JSON.stringify(servicePayload(service, { isAvailable }))
+        });
+        await loadServices();
+      } catch (error) {
+        document.getElementById("listMessage").textContent = error.message;
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const id = form.elements.id.value;
+      const existing = services.find((service) => String(service.id) === id);
+      const payload = servicePayload(existing, {
+        name: form.elements.name.value,
+        description: form.elements.description.value,
+        isAvailable: form.elements.isAvailable.checked
+      });
+      try {
+        await Admin.api(id ? `/api/services/${id}` : "/api/services", {
+          method: id ? "PUT" : "POST",
+          body: JSON.stringify(payload)
+        });
+        form.reset();
+        form.elements.isAvailable.checked = true;
+        document.getElementById("formTitle").textContent = "Add a service";
+        document.getElementById("cancelEdit").classList.add("hidden");
+        Admin.showMessage(document.getElementById("formMessage"), "Service saved.");
+        await loadServices();
+      } catch (error) {
+        Admin.showMessage(document.getElementById("formMessage"), error.message, true);
+      }
+    });
+
+    document.getElementById("cancelEdit").addEventListener("click", () => {
+      form.reset();
+      form.elements.isAvailable.checked = true;
+      form.elements.id.value = "";
+      document.getElementById("formTitle").textContent = "Add a service";
+      document.getElementById("cancelEdit").classList.add("hidden");
+    });
+    document.getElementById("serviceSearch").addEventListener("input", showServices);
+    document.getElementById("logoutButton").addEventListener("click", Admin.logout);
+    (async () => { try { if (await Admin.requireAdmin()) await loadServices(); } catch (error) {
+      document.getElementById("listMessage").textContent = error.message;
+    } })();
+  </script>
+</body>
+</html>

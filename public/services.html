@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Printing Services | Print Shop</title><script src="https://cdn.tailwindcss.com"></script>  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800"><header class="bg-blue-700 text-white shadow"><div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4">
+<div><h1 class="text-xl font-bold">Print Shop</h1><p class="text-sm text-blue-100">Services and printing options</p></div><nav class="flex flex-wrap gap-2 text-sm">
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/dashboard.html">Dashboard</a><a class="rounded bg-blue-600 px-3 py-2" href="/services.html">Services</a>
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/create-order.html">Order</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/my-orders.html">My orders</a>
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/login.html">Log Out</a></nav></div></header>
+<main class="mx-auto max-w-7xl px-5 py-8"><div class="mb-6 flex flex-wrap items-end justify-between gap-3"><div><h2 class="text-3xl font-bold">Available printing services</h2>
+</div>
+<a href="/create-order.html" class="rounded-lg bg-blue-700 px-4 py-2 text-white">Order</a></div>
+<p id="message" class="mb-4 text-sm" role="status" aria-live="polite"></p><div id="services" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"></div></main>
+<script>
+async function load(){const message=document.getElementById("message");try{const [serviceResponse,pricingResponse]=await Promise.all([fetch("/api/services"),fetch("/api/pricing")]);const data=await serviceResponse.json();const pricingData=await pricingResponse.json();if(!serviceResponse.ok)throw new Error(data.error||"Could not load services.");if(!pricingResponse.ok)throw new Error(pricingData.error||"Could not load current pricing.");
+ const grid=document.getElementById("services");grid.replaceChildren();const shown=new Set();for(const service of data.services){if(shown.has(service.id))continue;shown.add(service.id);const card=document.createElement("article");card.className="rounded-xl bg-white p-5 shadow-sm";
+  const title=document.createElement("h3");title.className="text-xl font-semibold";title.textContent=service.name;
+  const description=document.createElement("p");description.className="mt-2 text-sm text-slate-600";description.textContent=service.description||"Printing service";
+  const rules=pricingData.pricingRules.filter(rule=>rule.serviceId===service.id&&rule.isActive&&["per_page","per_copy","flat"].includes(rule.calculation));
+  const pricing=document.createElement("div");pricing.className="mt-4 space-y-2";
+  const heading=document.createElement("p");heading.className="font-semibold text-blue-800";heading.textContent="Available pricing";pricing.append(heading);
+  if(rules.length){for(const rule of rules){const line=document.createElement("p");line.className="flex justify-between gap-3 text-sm";const label=document.createElement("span");const option=rule.ruleKey.replace(/^(size|paper)_/,"").replaceAll("_"," ").replace(/\b[a-z]/g,c=>c.toUpperCase());label.textContent=`${option}: ${rule.label} · ${({per_page:"per page",per_copy:"per copy",flat:"per order"})[rule.calculation]}`;const amount=document.createElement("strong");amount.textContent=new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP"}).format(rule.amount);line.append(label,amount);pricing.append(line);}}
+  else {const empty=document.createElement("p");empty.className="text-sm text-slate-500";empty.textContent="Pricing options are not currently configured.";pricing.append(empty);}
+  card.append(title,description,pricing);grid.append(card);}
+ if(!data.services.length)message.textContent="No services are currently available.";
+ }catch(error){message.textContent=error.message;}}
+load();
+</script></body></html>

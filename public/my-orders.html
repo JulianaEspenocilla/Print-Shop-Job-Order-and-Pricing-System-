@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Orders | Print Shop</title><script src="https://cdn.tailwindcss.com"></script>  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800"><header class="bg-blue-700 text-white shadow"><div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4">
+<div><h1 class="text-xl font-bold">Print Shop</h1><p class="text-sm text-blue-100">Welcome, <span data-customer-name>Customer</span></p></div><nav class="flex flex-wrap gap-2 text-sm">
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/dashboard.html">Dashboard</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/services.html">Services</a>
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/create-order.html">Order</a><a class="rounded bg-blue-600 px-3 py-2" href="/my-orders.html">My orders</a><button id="logout" class="rounded bg-white/15 px-3 py-2">Log out</button></nav></div></header>
+<main class="mx-auto max-w-7xl px-5 py-8"><div class="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h2 class="text-3xl font-bold">My job orders</h2><p class="mt-1 text-slate-600">See status, payment state, and price. Select details for your full tracking history.</p></div>
+<a href="/create-order.html" class="rounded-lg bg-blue-700 px-4 py-2 text-white">New order</a></div>
+<form id="filters" class="mb-4 flex flex-wrap gap-2 rounded-xl bg-white p-4 shadow-sm"><input name="search" type="search" placeholder="Search by order number or service" class="min-w-[220px] flex-1 rounded-lg border px-3 py-2">
+<select name="status" class="rounded-lg border bg-white px-3 py-2"><option value="">All statuses</option><option>Pending</option><option>Approved</option><option>In Progress</option><option>Ready for Pickup</option><option>Completed</option><option>Cancelled</option></select><button class="rounded-lg bg-slate-800 px-4 py-2 text-white">Filter</button></form>
+<p id="message" class="mb-3 text-sm" role="status" aria-live="polite"></p><div class="overflow-x-auto rounded-xl bg-white shadow-sm"><table class="w-full min-w-[850px] text-left text-sm">
+<thead class="bg-slate-50 text-slate-600"><tr><th class="p-3">Order</th><th class="p-3">Service</th><th class="p-3">Order status</th><th class="p-3">Payment</th><th class="p-3">Total</th><th class="p-3">Actions</th></tr></thead><tbody id="orders"></tbody></table></div>
+<div class="mt-4 flex items-center justify-between"><button id="previous" class="rounded border bg-white px-4 py-2">Previous</button><span id="pageInfo" class="text-sm text-slate-600"></span><button id="next" class="rounded border bg-white px-4 py-2">Next</button></div></main>
+<dialog id="cancelDialog" class="w-[min(92vw,28rem)] rounded-xl p-0 shadow-2xl backdrop:bg-slate-900/50">
+ <div class="p-6"><h2 class="text-xl font-bold">Cancel job order?</h2><p class="mt-3 text-slate-600">Are you sure you want to cancel this job order?</p>
+  <p id="cancelOrderNumber" class="mt-2 font-semibold"></p><p class="mt-2 text-sm text-slate-500">Cancellation is only available before administrator approval.</p>
+  <p id="cancelError" class="mt-3 text-sm text-red-700" role="alert"></p>
+  <div class="mt-6 flex flex-wrap justify-end gap-2">
+   <button id="keepOrder" type="button" class="rounded-lg border px-4 py-2">Keep My Order</button>
+   <button id="confirmCancel" type="button" class="rounded-lg bg-red-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Confirm Cancellation</button>
+  </div>
+ </div>
+</dialog>
+<script src="/customer-common.js"></script><script>
+let page=1,totalPages=1;const td=value=>{const el=document.createElement("td");el.className="border-t p-3";el.textContent=value??"—";return el;};
+async function load(event){if(event)event.preventDefault();const message=document.getElementById("message"),params=new URLSearchParams([...new FormData(document.getElementById("filters")).entries()].filter(([,v])=>v));params.set("page",page);params.set("limit",10);message.textContent="Loading your orders…";
+ try{await Customer.requireCustomer();const data=await Customer.api(`/api/customer/orders?${params}`),body=document.getElementById("orders");body.replaceChildren();
+   for(const order of data.orders){const tr=document.createElement("tr");tr.append(td(order.order_number),td(order.service_name),td(order.status),td(order.payment_status),td(Customer.money(order.total_price)));
+    const action=td("");const link=document.createElement("a");link.href=`/order-details.html?id=${order.id}`;link.className="text-blue-700 underline";link.textContent="View details";action.append(link);
+    if(order.status==="Pending"){const cancel=document.createElement("button");cancel.type="button";cancel.className="ml-3 rounded-md border border-red-300 px-2 py-1 font-medium text-red-700 hover:bg-red-50";cancel.textContent="Cancel Order";cancel.addEventListener("click",()=>openCancelDialog(order));action.append(cancel);}
+    tr.append(action);body.append(tr);}
+  if(!data.orders.length){const row=document.createElement("tr");const empty=td("No orders match this search.");empty.colSpan=7;row.append(empty);body.append(row);}
+  page=data.pagination.page;totalPages=Math.max(1,data.pagination.pages);document.getElementById("pageInfo").textContent=`Page ${page} of ${totalPages} · ${data.pagination.total} order(s)`;
+  document.getElementById("previous").disabled=page<=1;document.getElementById("next").disabled=page>=totalPages;message.textContent="";
+  }catch(error){message.textContent=error.message;}}
+function openCancelDialog(order){window.cancelTarget=order;document.getElementById("cancelOrderNumber").textContent=order.order_number;document.getElementById("cancelError").textContent="";document.getElementById("cancelDialog").showModal();}
+document.getElementById("keepOrder").addEventListener("click",()=>{window.cancelTarget=null;document.getElementById("cancelDialog").close();});
+document.getElementById("confirmCancel").addEventListener("click",async()=>{if(!window.cancelTarget)return;const button=document.getElementById("confirmCancel"),message=document.getElementById("message");button.disabled=true;message.textContent="Cancelling your order...";
+ try{const result=await Customer.api(`/api/customer/orders/${encodeURIComponent(window.cancelTarget.id)}/cancel`,{method:"PATCH",body:JSON.stringify({})});window.cancelTarget=null;document.getElementById("cancelDialog").close();await load();message.className="mb-3 text-sm text-emerald-700";message.textContent=result.message;}
+ catch(error){document.getElementById("cancelError").textContent=error.message;}
+ finally{button.disabled=false;}});
+document.getElementById("filters").addEventListener("submit",event=>{page=1;load(event);});document.getElementById("previous").addEventListener("click",()=>{if(page>1){page--;load();}});document.getElementById("next").addEventListener("click",()=>{if(page<totalPages){page++;load();}});
+document.getElementById("logout").addEventListener("click",Customer.logout);load();
+</script></body></html>

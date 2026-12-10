@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pickup Claim Code | Print Shop</title><script src="https://cdn.tailwindcss.com"></script>  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800"><main class="mx-auto max-w-lg px-5 py-12"><section class="rounded-xl bg-white p-7 text-center shadow">
+<h1 class="text-3xl font-bold text-blue-800">Pickup claim</h1><p id="message" class="my-4 text-sm" role="status" aria-live="polite">Loading your order…</p>
+<img id="qr" class="mx-auto hidden h-60 w-60" alt="QR code for your print order claim"><p id="code" class="mt-4 font-mono text-2xl font-bold"></p>
+<p id="status" class="mt-2"></p><a id="details" class="mt-6 inline-block rounded-lg bg-blue-700 px-5 py-3 text-white">Order details</a></section></main>
+<script src="/customer-common.js"></script><script>
+async function load(){const id=new URLSearchParams(location.search).get("id"),message=document.getElementById("message");try{await Customer.requireCustomer();if(!id)throw new Error("Order ID is missing.");
+ const{order}=await Customer.api(`/api/customer/orders/${encodeURIComponent(id)}`);document.getElementById("details").href=`/order-details.html?id=${order.id}`;
+ document.getElementById("status").textContent=`Order status: ${order.status}`;
+ if(!order.claim){message.textContent="Your claim code and QR will appear here after the order is marked Ready for Pickup.";return;}
+ document.getElementById("code").textContent=order.claim.code||"Claim code";const image=document.getElementById("qr");image.src=order.claim.qrPayload||`https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(order.claim.code||"")}`;image.classList.remove("hidden");
+ message.textContent=order.claim.redeemedAt?"This claim has already been used.":"Show this QR code or code to print-shop staff when picking up.";
+ }catch(error){message.textContent=error.message;}}
+load();
+</script></body></html>
