@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System Settings | Print Shop</title><script src="https://cdn.tailwindcss.com"></script></head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+<header class="bg-blue-700 text-white shadow"><div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4">
+<div><h1 class="text-xl font-bold">Print Shop · Admin</h1></div>
+<nav class="flex flex-wrap gap-2 text-sm" aria-label="Administrator navigation"><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-dashboard.html">Overview</a>
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/manage-orders.html">Orders</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-services.html">Services</a>
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-users.html">Customers</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-payments.html">Payments</a>
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/reports.html">Reports</a><a class="rounded bg-blue-600 px-3 py-2" href="/admin-settings.html">Settings</a>
+<button id="logoutButton" class="rounded bg-white/15 px-3 py-2">Log out</button></nav></div></header>
+<main class="mx-auto max-w-3xl px-5 py-8"><h2 class="text-3xl font-bold">System settings</h2>
+<p id="message" class="my-4 text-sm" role="status" aria-live="polite"></p>
+<form id="settingsForm" class="space-y-4 rounded-xl bg-white p-6 shadow-sm">
+<label class="block text-sm font-medium">Shop name<input name="shop_name" required maxlength="120" class="mt-1 w-full rounded-lg border p-3"></label>
+<label class="block text-sm font-medium">Contact email<input name="contact_email" type="email" maxlength="254" class="mt-1 w-full rounded-lg border p-3"></label>
+<label class="block text-sm font-medium">Business address<input name="business_address" maxlength="250" class="mt-1 w-full rounded-lg border p-3"></label>
+<label class="block text-sm font-medium">Pickup instructions<textarea name="pickup_notice" maxlength="500" rows="3" class="mt-1 w-full rounded-lg border p-3"></textarea></label>
+<button class="rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white">Save settings</button></form></main>
+<script src="/admin-common.js"></script><script>
+const form = document.getElementById("settingsForm"), message = document.getElementById("message");
+async function load() { try { await Admin.requireAdmin(); const {settings} = await Admin.api("/api/admin/settings");
+  for (const [key, setting] of Object.entries(settings)) form.elements[key].value = setting.value;
+} catch (error) { message.textContent = error.message; } }
+form.addEventListener("submit", async event => { event.preventDefault(); message.textContent = "Saving…";
+  const body = Object.fromEntries(new FormData(form).entries());
+  try { await Admin.api("/api/admin/settings", {method:"PUT", body:JSON.stringify(body)}); message.textContent = "Settings saved."; }
+  catch (error) { message.textContent = error.message; }
+});
+document.getElementById("logoutButton").addEventListener("click", Admin.logout); load();
+</script></body></html>

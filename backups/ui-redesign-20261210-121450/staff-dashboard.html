@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Assigned Job Orders | Print Shop Staff</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+  <header class="bg-blue-700 text-white shadow">
+    <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-4">
+      <div><h1 class="text-xl font-bold">Print Shop · Staff</h1><p class="text-sm text-blue-100">Welcome, <span data-staff-name>Staff</span></p></div>
+      <button id="logout" class="rounded bg-white/15 px-3 py-2">Log out</button>
+    </div>
+  </header>
+  <main class="mx-auto max-w-6xl px-5 py-8">
+    <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div><h2 class="text-3xl font-bold">Assigned job orders</h2><p class="mt-1 text-slate-600">Only orders assigned to your account are shown.</p></div>
+      <button id="refresh" class="rounded-lg border bg-white px-4 py-2">Refresh</button>
+    </div>
+    <p id="message" class="mb-4 text-sm" role="status" aria-live="polite"></p>
+    <section id="orders" class="space-y-4"></section>
+  </main>
+  <script src="/staff-common.js"></script>
+  <script>
+    const el = (id) => document.getElementById(id);
+    const esc = (value) => String(value ?? "");
+    async function download(orderId, file) {
+      const response = await fetch(`/api/staff/orders/${orderId}/attachments/${file.id}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` }
+      });
+      if (!response.ok) throw new Error("Attachment could not be downloaded.");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url; link.download = file.original_name; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    function addText(parent, tag, text, className = "") {
+      const node = document.createElement(tag);
+      node.className = className;
+      node.textContent = esc(text);
+      parent.append(node);
+      return node;
+    }
+    async function updateOrderStatus(order, endpoint, status) {
+      const message = el("message");
+      try {
+        await Staff.api(`/api/staff/orders/${order.id}/${endpoint}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status })
+        });
+        await loadOrders();
+      } catch (error) {
+        message.textContent = error.message;
+        message.className = "mb-4 text-sm text-red-700";
+      }
+    }
+    function render(order) {
+      const card = document.createElement("article");
+      card.className = "rounded-xl bg-white p-5 shadow-sm";
+      addText(card, "h3", `${order.order_number || `Order ${order.id}`} · ${order.service_name || "Printing service"}`, "text-xl font-semibold");
+      addText(card, "p", `Customer: ${order.customer_name} · Status: ${order.status}`, "mt-2 text-sm text-slate-600");
+      addText(card, "p", `${order.pages} page(s) × ${order.copies} copies · ${order.paper_size || "Size not specified"} · ${order.color_mode || "Mode not specified"}`, "mt-2");
+      if (order.special_instructions) addText(card, "p", `Instructions: ${order.special_instructions}`, "mt-2 whitespace-pre-wrap");
+      const files = document.createElement("div");
+      files.className = "mt-3";
+      addText(files, "p", "Print files", "font-medium");
+      if (!order.attachments.length) addText(files, "p", "No attachments", "text-sm text-slate-500");
+      for (const file of order.attachments) {
+        const button = addText(files, "button", `Download ${file.original_name}`, "mr-3 text-sm text-blue-700 underline");
+        button.type = "button";
+        button.addEventListener("click", async () => {
+          try { await download(order.id, file); }
+          catch (error) { el("message").textContent = error.message; }
+        });
+      }
+      card.append(files);
+      const controls = document.createElement("div");
+      controls.className = "mt-3 flex flex-wrap gap-2";
+      if (order.status === "Approved") {
+        const start = addText(controls, "button", "Start production", "rounded bg-blue-700 px-4 py-2 text-white");
+        start.type = "button";
+        start.addEventListener("click", () => updateOrderStatus(order, "production", "In Progress"));
+      } else if (order.status === "In Progress") {
+        const ready = addText(controls, "button", "Mark as Ready for Pickup", "rounded bg-blue-700 px-4 py-2 text-white");
+        ready.type = "button";
+        ready.addEventListener("click", () => updateOrderStatus(order, "ready", "Ready for Pickup"));
+      }
+      card.append(controls);
+      return card;
+    }
+    async function loadOrders() {
+      el("message").textContent = "";
+      try {
+        if (!await Staff.requireStaff()) return;
+        const result = await Staff.api("/api/staff/orders");
+        const root = el("orders"); root.replaceChildren();
+        if (!result.orders.length) {
+          addText(root, "p", "No job orders are currently assigned to you.", "rounded-xl bg-white p-5 text-slate-600");
+          return;
+        }
+        for (const order of result.orders) root.append(render(order));
+      } catch (error) {
+        el("message").textContent = error.message;
+        el("message").className = "mb-4 text-sm text-red-700";
+      }
+    }
+    el("refresh").addEventListener("click", loadOrders);
+    el("logout").addEventListener("click", Staff.logout);
+    loadOrders();
+  </script>
+</body>
+</html>

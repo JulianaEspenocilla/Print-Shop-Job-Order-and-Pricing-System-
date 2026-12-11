@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Orders | Print Shop Admin</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+  <header class="bg-blue-700 text-white shadow">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div><h1 class="text-xl font-bold">Print Shop · Admin</h1></div>
+      <nav class="flex flex-wrap gap-2 text-sm" aria-label="Administrator navigation">
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-dashboard.html">Overview</a>
+        <a class="rounded bg-blue-600 px-3 py-2" href="/manage-orders.html">Orders</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-services.html">Services</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-users.html">Customers</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-staff.html">Staff</a>
+        <button id="logoutButton" class="rounded bg-white/15 px-3 py-2 hover:bg-white/25">Log out</button>
+      </nav>
+    </div>
+  </header>
+  <main class="mx-auto max-w-7xl px-5 py-8">
+    <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div><h2 class="text-3xl font-bold">Job orders</h2><p class="mt-1 text-slate-600">Review customer requests and manage approval and production status.</p></div>
+      <button id="refreshButton" class="rounded-lg border bg-white px-4 py-2 hover:bg-slate-50">Refresh</button>
+    </div>
+    <div class="mb-4 flex flex-wrap gap-2 rounded-xl bg-white p-4 shadow-sm">
+      <input id="searchInput" type="search" placeholder="Order number, customer, or email" class="min-w-[240px] flex-1 rounded-lg border px-3 py-2">
+      <select id="statusFilter" class="rounded-lg border bg-white px-3 py-2">
+        <option value="">All statuses</option>
+        <option>Pending</option><option>Approved</option><option>In Progress</option>
+        <option>Ready for Pickup</option><option>Completed</option><option>Cancelled</option>
+      </select>
+      <button id="searchButton" class="rounded-lg bg-slate-800 px-4 py-2 text-white">Search</button>
+    </div>
+    <p id="pageMessage" class="mb-3 text-sm text-red-700" role="status" aria-live="polite"></p>
+    <section class="overflow-x-auto rounded-xl bg-white shadow-sm">
+      <table class="w-full min-w-[1100px] text-left text-sm">
+        <thead class="border-b bg-slate-50 text-slate-600">
+          <tr><th class="p-3">Order / service</th><th class="p-3">Customer</th><th class="p-3">Details</th><th class="p-3">Attachments</th><th class="p-3">Total</th><th class="p-3">Payment</th><th class="p-3">Status / cancelled at</th><th class="p-3">Update</th></tr>
+        </thead>
+        <tbody id="orderRows"><tr><td colspan="8" class="p-4 text-slate-500">Loading orders…</td></tr></tbody>
+      </table>
+    </section>
+    <div class="mt-4 flex items-center justify-between">
+      <button id="previousPage" class="rounded border bg-white px-3 py-2 disabled:opacity-40">Previous</button>
+      <span id="pageLabel" class="text-sm text-slate-600"></span>
+      <button id="nextPage" class="rounded border bg-white px-3 py-2 disabled:opacity-40">Next</button>
+    </div>
+  </main>
+  <script src="/admin-common.js"></script>
+  <script>
+    const statuses = ["Pending", "Approved", "In Progress", "Ready for Pickup", "Completed", "Cancelled"];
+    const nextStatuses = {
+      Pending: ["Approved", "Cancelled"],
+      Approved: ["In Progress", "Cancelled"],
+      "In Progress": ["Ready for Pickup", "Cancelled"],
+      "Ready for Pickup": ["Completed"],
+      Completed: [],
+      Cancelled: []
+    };
+    let page = 1;
+    let pages = 1;
+    let staffAccounts = [];
+    const el = (id) => document.getElementById(id);
+
+    function cell(row, text, className = "p-3") {
+      const node = document.createElement("td");
+      node.className = className;
+      node.textContent = text ?? "—";
+      row.append(node);
+      return node;
+    }
+
+    async function loadOrders() {
+      el("pageMessage").textContent = "";
+      try {
+        const query = new URLSearchParams({
+          page,
+          limit: 10,
+          search: el("searchInput").value.trim(),
+          status: el("statusFilter").value
+        });
+        const result = await Admin.api(`/api/orders?${query}`);
+        pages = Math.max(1, result.pagination.pages);
+        el("pageLabel").textContent = `Page ${page} of ${pages} · ${result.pagination.total} order(s)`;
+        el("previousPage").disabled = page <= 1;
+        el("nextPage").disabled = page >= pages;
+        const body = el("orderRows");
+        body.replaceChildren();
+        if (!result.orders.length) {
+          const row = document.createElement("tr");
+          cell(row, "No orders match this filter.", "p-4 text-slate-500").colSpan = 8;
+          body.append(row);
+          return;
+        }
+        for (const order of result.orders) renderOrder(body, order);
+      } catch (error) {
+        el("pageMessage").textContent = error.message;
+      }
+    }
+
+    function renderOrder(body, order) {
+      const row = document.createElement("tr");
+      row.className = "border-b align-top last:border-0";
+      const orderCell = cell(row, "");
+      const orderHeading = document.createElement("p");
+      orderHeading.className = "font-semibold";
+      orderHeading.textContent = order.order_number || `Order ${order.id}`;
+      const orderSub = document.createElement("p");
+      orderSub.className = "text-xs text-slate-500";
+      orderSub.textContent = `${order.service_name || "Service"} · ${new Date(order.created_at + "Z").toLocaleDateString()}`;
+      orderCell.append(orderHeading, orderSub);
+      cell(row, `${order.customer_name}\n${order.customer_email}`);
+      const details = `${order.copies} copy/copies · ${order.pages} page(s)\n${order.paper_size || "Size not set"} · ${order.color_mode || "Mode not set"}`;
+      const orderDetailsCell = cell(row, `${details}\nProgress: ${order.production_progress ?? 0}%\nInternal note: ${order.production_note || "None"}`);
+      orderDetailsCell.classList.add("whitespace-pre-wrap", "break-words", "max-w-xs");
+      const attachmentCell = cell(row, "");
+      const attachments = Array.isArray(order.attachments) ? order.attachments : [];
+      if (!attachments.length) {
+        attachmentCell.textContent = "No attachments";
+      } else {
+        for (const attachment of attachments) {
+          const fileRow = document.createElement("div");
+          fileRow.className = "mb-3 last:mb-0";
+          const fileName = document.createElement("p");
+          fileName.className = "mb-1 max-w-56 break-words font-medium";
+          fileName.textContent = attachment.original_name;
+          const controls = document.createElement("div");
+          controls.className = "flex flex-wrap gap-2";
+          const download = document.createElement("button");
+          download.type = "button";
+          download.textContent = "Download";
+          download.className = "text-blue-700 underline";
+          download.addEventListener("click", () => fetchAttachment(order.id, attachment, false));
+          controls.append(download);
+          if (["image/png", "image/jpeg"].includes(attachment.mime_type)) {
+            const preview = document.createElement("button");
+            preview.type = "button";
+            preview.textContent = "Preview";
+            preview.className = "text-blue-700 underline";
+            preview.addEventListener("click", () => fetchAttachment(order.id, attachment, true, fileRow));
+            controls.append(preview);
+          }
+          fileRow.append(fileName, controls);
+          attachmentCell.append(fileRow);
+        }
+      }
+      cell(row, Admin.money(order.total_price));
+      cell(row, order.payment_status);
+
+      const statusCell = cell(row, "");
+      if (order.status === "Cancelled") {
+        const cancelledLabel = document.createElement("p");
+        cancelledLabel.className = "mb-2 rounded bg-red-100 px-2 py-1 font-semibold text-red-800";
+        cancelledLabel.textContent = "Cancelled";
+        const cancelledDate = document.createElement("p");
+        cancelledDate.className = "mb-2 max-w-44 text-xs text-slate-600";
+        const timestamp = order.cancelled_at ? new Date(`${order.cancelled_at.replace(" ", "T")}Z`).toLocaleString() : "Date unavailable";
+        cancelledDate.textContent = `Cancelled at: ${timestamp}`;
+        statusCell.append(cancelledLabel, cancelledDate);
+      }
+      const statusSelect = document.createElement("select");
+      statusSelect.className = "max-w-44 rounded border bg-white p-2";
+      for (const status of statuses) {
+        const option = document.createElement("option");
+        option.value = status;
+        option.textContent = status;
+        statusSelect.append(option);
+      }
+      statusSelect.value = order.status;
+      statusCell.append(statusSelect);
+      const actionCell = cell(row, "");
+      const note = document.createElement("input");
+      note.placeholder = "Optional note";
+      note.maxLength = 500;
+      note.className = "mb-2 w-36 rounded border p-2";
+      const update = document.createElement("button");
+      update.textContent = "Update";
+      update.className = "rounded bg-blue-700 px-3 py-2 text-white disabled:opacity-40";
+      update.disabled = nextStatuses[order.status]?.length === 0;
+      update.addEventListener("click", async () => {
+        if (!nextStatuses[order.status]?.includes(statusSelect.value)) {
+          el("pageMessage").textContent = `That status change is not allowed from ${order.status}.`;
+          return;
+        }
+        update.disabled = true;
+        try {
+          await Admin.api(`/api/orders/${order.id}/status`, {
+            method: "PATCH",
+            body: JSON.stringify({ status: statusSelect.value, note: note.value })
+          });
+          await loadOrders();
+        } catch (error) {
+          el("pageMessage").textContent = error.message;
+          update.disabled = false;
+        }
+      });
+      actionCell.append(note, document.createElement("br"), update);
+      if (order.status === "Ready for Pickup") {
+        if (!order.claim_code && !order.claim_code_issued) {
+          const notify = document.createElement("button");
+          notify.type = "button";
+          notify.textContent = "Generate claim code & notify customer";
+          notify.className = "mt-2 rounded bg-emerald-700 px-3 py-2 text-white disabled:opacity-40";
+          notify.addEventListener("click", async () => {
+            notify.disabled = true;
+            try {
+              const result = await Admin.api(`/api/orders/${order.id}/ready-notification`, {
+                method: "POST"
+              });
+              alert(`Claim code generated: ${result.result.claimCode}`);
+              await loadOrders();
+            } catch (error) {
+              await loadOrders();
+              el("pageMessage").textContent = error.message;
+            }
+          });
+          actionCell.append(notify);
+        } else {
+          const notificationLabel = document.createElement("p");
+          notificationLabel.className = "mt-2 text-xs text-slate-600";
+          notificationLabel.textContent = order.ready_notification_status === "sent"
+            ? "Claim code issued; customer email sent."
+            : order.ready_notification_status === "failed"
+              ? "Claim code issued; email failed. Duplicate sending is blocked."
+              : "Claim code already issued.";
+          actionCell.append(notificationLabel);
+        }
+      }
+      const assignmentLabel = document.createElement("label");
+      assignmentLabel.className = "mt-3 block text-xs font-medium text-slate-600";
+      assignmentLabel.textContent = "Assigned Staff";
+      const assignment = document.createElement("select");
+      assignment.className = "mt-1 w-full rounded border bg-white p-2";
+      const unassigned = document.createElement("option");
+      unassigned.value = "";
+      unassigned.textContent = "Unassigned";
+      assignment.append(unassigned);
+      for (const staff of staffAccounts) {
+        const option = document.createElement("option");
+        option.value = staff.id;
+        option.textContent = `${staff.name}${staff.isActive ? "" : " (inactive)"}`;
+        option.disabled = !staff.isActive && Number(order.assigned_staff_id) !== Number(staff.id);
+        assignment.append(option);
+      }
+      assignment.value = order.assigned_staff_id ? String(order.assigned_staff_id) : "";
+      const assignButton = document.createElement("button");
+      assignButton.type = "button";
+      assignButton.className = "mt-2 rounded border border-blue-700 px-3 py-1.5 text-blue-700 disabled:opacity-40";
+      assignButton.textContent = "Save assignment";
+      assignButton.disabled = !["Approved", "In Progress"].includes(order.status);
+      assignButton.addEventListener("click", async () => {
+        assignButton.disabled = true;
+        try {
+          await Admin.api(`/api/orders/${order.id}/assignment`, {
+            method: "PATCH",
+            body: JSON.stringify({ staffId: assignment.value ? Number(assignment.value) : null })
+          });
+          await loadOrders();
+        } catch (error) {
+          el("pageMessage").textContent = error.message;
+          assignButton.disabled = false;
+        }
+      });
+      actionCell.append(assignmentLabel, assignment, assignButton);
+      body.append(row);
+    }
+
+    async function fetchAttachment(orderId, attachment, preview, container) {
+      try {
+        const response = await fetch(
+          `/api/orders/${encodeURIComponent(orderId)}/attachments/${encodeURIComponent(attachment.id)}`,
+          { headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` } }
+        );
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          if (response.status === 401) {
+            localStorage.removeItem("token");
+            location.href = "/login.html";
+          }
+          throw new Error(payload.error || "The attachment could not be retrieved.");
+        }
+        const objectUrl = URL.createObjectURL(await response.blob());
+        if (preview) {
+          const oldImage = container.querySelector("img");
+          if (oldImage) {
+            URL.revokeObjectURL(oldImage.src);
+            oldImage.remove();
+            URL.revokeObjectURL(objectUrl);
+            return;
+          }
+          const image = document.createElement("img");
+          image.alt = `Preview of ${attachment.original_name}`;
+          image.className = "mt-2 max-h-48 max-w-56 rounded border object-contain";
+          image.src = objectUrl;
+          image.addEventListener("load", () => URL.revokeObjectURL(objectUrl), { once: true });
+          image.addEventListener("error", () => URL.revokeObjectURL(objectUrl), { once: true });
+          container.append(image);
+          return;
+        }
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = attachment.original_name;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      } catch (error) {
+        el("pageMessage").textContent = error.message;
+      }
+    }
+
+    el("searchButton").addEventListener("click", () => { page = 1; loadOrders(); });
+    el("searchInput").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); page = 1; loadOrders(); }
+    });
+    el("statusFilter").addEventListener("change", () => { page = 1; loadOrders(); });
+    el("refreshButton").addEventListener("click", loadOrders);
+    el("previousPage").addEventListener("click", () => { page--; loadOrders(); });
+    el("nextPage").addEventListener("click", () => { page++; loadOrders(); });
+    el("logoutButton").addEventListener("click", Admin.logout);
+    (async () => {
+      try {
+        if (await Admin.requireAdmin()) {
+          const result = await Admin.api("/api/users/staff");
+          staffAccounts = result.staff;
+          await loadOrders();
+        }
+      } catch (error) {
+        el("pageMessage").textContent = error.message;
+      }
+    })();
+  </script>
+</body>
+</html>

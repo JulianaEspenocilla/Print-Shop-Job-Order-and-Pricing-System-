@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer Dashboard | Print Shop</title><script src="https://cdn.tailwindcss.com"></script></head>
+<body class="min-h-screen bg-slate-100 text-slate-800"><header class="bg-blue-700 text-white shadow"><div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4">
+<div><h1 class="text-xl font-bold">Print Shop</h1><p class="text-sm text-blue-100">Welcome, <span data-customer-name>Customer</span></p></div><nav class="flex flex-wrap gap-2 text-sm">
+<a class="rounded bg-blue-600 px-3 py-2" href="/dashboard.html">Dashboard</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/services.html">Services</a>
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/create-order.html">Order</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/my-orders.html">My orders</a>
+<button id="logout" class="rounded bg-white/15 px-3 py-2">Log out</button></nav></div></header>
+<main class="mx-auto max-w-7xl px-5 py-8"><div class="mb-6 flex flex-wrap items-end justify-between gap-3"><div><h2 class="text-3xl font-bold">Your dashboard</h2>
+</div><a href="/create-order.html" class="rounded-lg bg-blue-700 px-4 py-2 text-white">Start an order</a></div>
+<p id="message" class="mb-4 text-sm" role="status" aria-live="polite"></p><section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+<article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Total orders</p><p id="total" class="mt-2 text-3xl font-bold">—</p></article>
+<article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Pending</p><p id="pending" class="mt-2 text-3xl font-bold text-amber-700">—</p></article>
+<article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">In production</p><p id="processing" class="mt-2 text-3xl font-bold text-blue-700">—</p></article>
+<article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Completed</p><p id="completed" class="mt-2 text-3xl font-bold text-emerald-700">—</p></article></section>
+<section class="mt-7 rounded-xl bg-white p-5 shadow-sm"><div class="mb-3 flex items-center justify-between"><div><h3 class="text-xl font-semibold">Recent orders</h3><p class="text-sm text-slate-500">Updates are read from your saved orders.</p></div>
+<a href="/my-orders.html" class="text-sm font-medium text-blue-700 underline">View all orders</a></div><div class="overflow-x-auto"><table class="w-full min-w-[650px] text-left text-sm">
+<thead class="bg-slate-50"><tr><th class="p-3">Order</th><th class="p-3">Service</th><th class="p-3">Status</th><th class="p-3">Payment</th><th class="p-3">Total</th><th class="p-3">Details</th></tr></thead><tbody id="recentRows"></tbody></table></div></section></main>
+<script src="/customer-common.js"></script><script>
+const cell=(value)=>{const td=document.createElement("td");td.className="border-t p-3";td.textContent=value??"—";return td;};
+async function load(){const message=document.getElementById("message");try{await Customer.requireCustomer();const data=await Customer.api("/api/customer/dashboard");
+ for(const [id,key] of [["total","totalOrders"],["pending","pendingOrders"],["processing","processingOrders"],["completed","completedOrders"]])document.getElementById(id).textContent=data[key];
+ const tbody=document.getElementById("recentRows");tbody.replaceChildren();for(const order of data.recentOrders){const tr=document.createElement("tr");tr.append(cell(order.order_number),cell(order.service_name),cell(order.status),cell(order.payment_status),cell(Customer.money(order.total_price)));
+  const td=cell("");const a=document.createElement("a");a.href=`/order-details.html?id=${order.id}`;a.className="text-blue-700 underline";a.textContent="View";td.append(a);tr.append(td);tbody.append(tr);}
+ if(!data.recentOrders.length){const tr=document.createElement("tr");const td=cell("You have not placed an order yet.");td.colSpan=6;tr.append(td);tbody.append(tr);}
+ message.textContent="";
+}catch(error){message.textContent=error.message;}}
+document.getElementById("logout").addEventListener("click",Customer.logout);load();
+</script></body></html>

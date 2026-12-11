@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payment Management | Print Shop</title><script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+  <header class="bg-blue-700 text-white shadow"><div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4">
+    <div><h1 class="text-xl font-bold">Print Shop · Admin</h1><p class="text-sm text-blue-100">Signed in as <span data-admin-name>Administrator</span></p></div>
+    <nav class="flex flex-wrap gap-2 text-sm" aria-label="Administrator navigation">
+      <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-dashboard.html">Overview</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/manage-orders.html">Orders</a>
+      <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-services.html">Services</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-users.html">Customers</a>
+      <a class="rounded bg-blue-600 px-3 py-2" href="/admin-payments.html">Payments</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/reports.html">Reports</a>
+      <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-settings.html">Settings</a><button id="logoutButton" class="rounded bg-white/15 px-3 py-2">Log out</button>
+    </nav>
+  </div></header>
+  <main class="mx-auto max-w-7xl px-5 py-8">
+    <div class="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h2 class="text-3xl font-bold">Payment management</h2>
+      <p class="mt-1 text-slate-600">Review recorded payments and their current status.</p></div>
+      <button id="refreshButton" class="rounded-lg border bg-white px-4 py-2">Refresh</button></div>
+    <p id="message" class="mb-3 text-sm" role="status" aria-live="polite"></p>
+    <div class="overflow-x-auto rounded-xl bg-white shadow-sm"><table class="w-full min-w-[650px] text-left text-sm">
+      <thead class="bg-slate-50 text-slate-600"><tr><th class="p-3">Order</th><th class="p-3">Customer</th><th class="p-3">Amount</th><th class="p-3">Reference</th><th class="p-3">Status</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="5" class="p-4 text-slate-500">Loading payments…</td></tr></tbody>
+    </table></div>
+  </main>
+  <script src="/admin-common.js"></script><script>
+    const node = (tag, text, className = "p-3") => { const el = document.createElement(tag); el.textContent = text; el.className = className; return el; };
+    async function loadPayments() {
+      const message = document.getElementById("message"); message.textContent = "Loading payment records…";
+      try {
+        await Admin.requireAdmin();
+        const data = await Admin.api("/api/admin/payments?limit=100");
+        const rows = document.getElementById("rows"); rows.replaceChildren();
+        for (const payment of data.payments) {
+          const tr = document.createElement("tr"); tr.className = "border-t";
+          [payment.order_number, `${payment.customer_name} (${payment.customer_email})`, Admin.money(payment.amount),
+            payment.reference_no || "—", payment.status].forEach(value => tr.append(node("td", value)));
+          rows.append(tr);
+        }
+        if (!data.payments.length) {
+          const emptyRow = document.createElement("tr");
+          const emptyCell = node("td", "No payment records found.", "p-4 text-slate-500");
+          emptyCell.colSpan = 5;
+          emptyRow.append(emptyCell);
+          rows.append(emptyRow);
+        }
+        message.textContent = `${data.pagination.total} payment record(s).`;
+      } catch (error) { message.textContent = error.message; }
+    }
+    document.getElementById("refreshButton").addEventListener("click", loadPayments);
+    document.getElementById("logoutButton").addEventListener("click", Admin.logout); loadPayments();
+  </script>
+</body></html>

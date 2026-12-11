@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administrator Dashboard | Print Shop</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+  <header class="bg-blue-700 text-white shadow">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div>
+        <h1 class="text-xl font-bold">Print Shop · Admin</h1>
+      </div>
+      <nav class="flex flex-wrap gap-2 text-sm" aria-label="Administrator navigation">
+        <a class="rounded bg-blue-600 px-3 py-2" href="/admin-dashboard.html">Overview</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/manage-orders.html">Orders</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-services.html">Services &amp; prices</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-users.html">Customers</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-staff.html">Staff</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-payments.html">Payments</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/reports.html">Reports</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-settings.html">Settings</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/architecture">Architecture</a>
+        <button id="logoutButton" class="rounded bg-white/15 px-3 py-2 hover:bg-white/25">Log out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl px-5 py-8">
+    <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h2 class="text-3xl font-bold">Overview</h2>
+      </div>
+      <button id="refreshButton" class="rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium hover:bg-slate-50">Refresh</button>
+    </div>
+    <p id="dashboardMessage" class="mb-4 text-sm text-red-700" role="status" aria-live="polite"></p>
+
+    <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Order and sales totals">
+      <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Total job orders</p><p id="totalOrders" class="mt-2 text-3xl font-bold">—</p></article>
+      <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Pending</p><p id="pendingOrders" class="mt-2 text-3xl font-bold text-amber-600">—</p></article>
+      <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">In production</p><p id="processingOrders" class="mt-2 text-3xl font-bold text-blue-700">—</p></article>
+      <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Completed</p><p id="completedOrders" class="mt-2 text-3xl font-bold text-emerald-700">—</p></article>
+      <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Cancelled</p><p id="cancelledOrders" class="mt-2 text-3xl font-bold">—</p></article>
+      <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Confirmed sales</p><p id="sales" class="mt-2 text-2xl font-bold text-emerald-700">—</p></article>
+      <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Unpaid / pending payments</p><p id="unpaidPayments" class="mt-2 text-3xl font-bold text-rose-700">—</p></article>
+      <article class="rounded-xl bg-blue-50 p-5 shadow-sm">
+        <p class="text-sm font-medium text-blue-900">Admin shortcuts</p>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <a class="rounded bg-blue-700 px-3 py-2 text-sm text-white" href="/admin-users.html">Manage customers</a>
+          <a class="rounded border border-blue-200 bg-white px-3 py-2 text-sm text-blue-900" href="/admin-services.html">Edit services</a>
+        </div>
+      </article>
+    </section>
+
+    <section class="mt-8 rounded-xl bg-white p-5 shadow-sm" aria-labelledby="jobStatisticsHeading">
+      <div class="mb-4">
+        <h3 id="jobStatisticsHeading" class="text-xl font-semibold">Job order statuses</h3>
+      </div>
+      <div id="jobOrderStatistics" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-live="polite">
+        <p class="text-sm text-slate-500">Loading job-order statistics…</p>
+      </div>
+    </section>
+
+    <section class="mt-8 rounded-xl bg-white p-5 shadow-sm">
+      <div class="mb-4 flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-xl font-semibold">Recent transactions</h3>
+        </div>
+        <a href="/reports.html" class="text-sm font-medium text-blue-700 hover:underline">Open reports</a>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[650px] text-left text-sm">
+          <thead class="border-b bg-slate-50 text-slate-600">
+            <tr><th class="p-3">Date</th><th class="p-3">Order</th><th class="p-3">Customer</th><th class="p-3">Reference</th><th class="p-3">Amount</th><th class="p-3">Payment Status</th></tr>
+          </thead>
+          <tbody id="recentTransactions"><tr><td class="p-3 text-slate-500" colspan="6">Loading transactions…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script src="/admin-common.js"></script>
+  <script>
+    const setText = (id, value) => { document.getElementById(id).textContent = value; };
+    async function loadDashboard() {
+      const message = document.getElementById("dashboardMessage");
+      message.textContent = "";
+      try {
+        await Admin.requireAdmin();
+        const data = await Admin.api("/api/admin/dashboard");
+        setText("totalOrders", data.orders.total);
+        setText("pendingOrders", data.orders.pending);
+        setText("processingOrders", data.orders.processing);
+        setText("completedOrders", data.orders.completed);
+        setText("cancelledOrders", data.orders.cancelled);
+        setText("sales", Admin.money(data.sales));
+        setText("unpaidPayments", data.unpaidPayments);
+
+        const statusLabels = [
+          ["Pending", "Pending"],
+          ["Approved", "Approved"],
+          ["In Progress", "In Progress"],
+          ["Ready for Pickup", "Ready for Pickup"],
+          ["Completed", "Completed"],
+          ["Cancelled", "Cancelled"]
+        ];
+        const statistics = document.getElementById("jobOrderStatistics");
+        statistics.replaceChildren();
+        for (const [status, label] of statusLabels) {
+          const card = document.createElement("article");
+          card.className = "rounded-lg border border-slate-200 bg-slate-50 p-4";
+          const name = document.createElement("p");
+          name.className = "text-sm text-slate-500";
+          name.textContent = label;
+          const count = document.createElement("p");
+          count.className = "mt-1 text-2xl font-semibold text-slate-800";
+          count.textContent = String(data.orders.byStatus?.[status] ?? 0);
+          card.append(name, count);
+          statistics.append(card);
+        }
+
+        const tbody = document.getElementById("recentTransactions");
+        tbody.replaceChildren();
+        if (data.recentPayments.length === 0) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.className = "p-3 text-slate-500";
+          cell.colSpan = 6;
+          cell.textContent = "No payment transactions have been recorded.";
+          row.append(cell);
+          tbody.append(row);
+        } else {
+          for (const payment of data.recentPayments) {
+            const row = document.createElement("tr");
+            row.className = "border-b last:border-0";
+            const values = [
+              new Date(payment.created_at + "Z").toLocaleString(),
+              payment.order_number || "—",
+              payment.customer_name,
+              payment.reference_no || "—",
+              Admin.money(payment.amount),
+              payment.status
+            ];
+            for (const value of values) {
+              const cell = document.createElement("td");
+              cell.className = "p-3";
+              cell.textContent = value;
+              row.append(cell);
+            }
+            tbody.append(row);
+          }
+        }
+      } catch (error) {
+        message.textContent = error.message || "Dashboard could not load.";
+      }
+    }
+    document.getElementById("refreshButton").addEventListener("click", loadDashboard);
+    document.getElementById("logoutButton").addEventListener("click", Admin.logout);
+    loadDashboard();
+  </script>
+</body>
+</html>

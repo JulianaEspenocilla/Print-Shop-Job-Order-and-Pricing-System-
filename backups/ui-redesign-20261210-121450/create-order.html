@@ -1,0 +1,73 @@
+﻿<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing Calculator &amp; New Order | Print Shop</title><script src="https://cdn.tailwindcss.com"></script></head>
+<body class="min-h-screen bg-slate-100 text-slate-800"><header class="bg-blue-700 text-white shadow"><div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4">
+<div><h1 class="text-xl font-bold">Print Shop</h1><p class="text-sm text-blue-100">Pricing calculator and job order</p></div><nav class="flex flex-wrap gap-2 text-sm">
+<a class="rounded px-3 py-2 hover:bg-blue-600" href="/dashboard.html">Dashboard</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/services.html">Services</a>
+<a class="rounded bg-blue-600 px-3 py-2" href="/create-order.html">Order</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/my-orders.html">My orders</a>
+<button id="logout" class="rounded bg-white/15 px-3 py-2">Log out</button></nav></div></header>
+<main class="mx-auto max-w-6xl px-5 py-8"><div class="mb-6"><h2 class="text-3xl font-bold">Calculate and place your order</h2>
+</div>
+<p id="message" class="mb-4 text-sm" role="status" aria-live="polite"></p><form id="orderForm" class="grid gap-6 lg:grid-cols-[1.1fr_.9fr]">
+<section class="space-y-4 rounded-xl bg-white p-5 shadow-sm"><h3 class="text-xl font-semibold">Printing requirements</h3>
+<label class="block text-sm font-medium">Printing service<select id="serviceId" name="serviceId" required class="mt-1 w-full rounded-lg border bg-white p-3"></select></label>
+<label class="block text-sm font-medium">Pricing option<select id="pricingRuleId" name="pricingRuleId" required class="mt-1 w-full rounded-lg border bg-white p-3"></select></label>
+<label id="pagesField" class="hidden text-sm font-medium">Pages per copy<input id="pages" name="pages" type="number" min="1" max="5000" value="1" class="mt-1 w-full rounded-lg border p-3"></label>
+<label class="block text-sm font-medium">Number of copies<input id="copies" name="copies" type="number" required min="1" max="10000" value="1" class="mt-1 w-full rounded-lg border p-3"></label>
+<label class="block text-sm font-medium">Special instructions<textarea name="specialInstructions" maxlength="1000" rows="3" class="mt-1 w-full rounded-lg border p-3" placeholder="Any details the print shop should know"></textarea></label>
+
+<label class="block text-sm font-medium">Print file (optional, PDF/PNG/JPEG, max 5 MB)<input id="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" class="mt-1 block w-full rounded-lg border p-3"></label>
+</section>
+<aside class="h-fit rounded-xl bg-white p-5 shadow-sm"><h3 class="text-xl font-semibold">Price estimate</h3>
+<div id="breakdown" class="my-4 space-y-2 text-sm"></div>
+<div class="border-t pt-3"><div class="flex justify-between text-sm"><span>Copies</span><strong id="quantity">-</strong></div><div class="mt-3 flex justify-between text-lg"><span>Estimated total</span><strong id="total" class="text-blue-700">-</strong></div></div>
+<button id="submit" type="submit" class="mt-4 w-full rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white disabled:opacity-50">Submit job order</button>
+<a id="createdOrderLink" class="mt-3 hidden block text-center text-blue-700 underline">Open your created order</a></aside></form></main>
+<script src="/customer-common.js"></script><script>
+const form=document.getElementById("orderForm"),message=document.getElementById("message"),serviceSelect=document.getElementById("serviceId");
+const pricingSelect=document.getElementById("pricingRuleId"),pagesField=document.getElementById("pagesField"),pagesInput=document.getElementById("pages"),copiesInput=document.getElementById("copies");
+let services=[],allRules=[],latestEstimate=null,latestInputKey="",estimateSequence=0,timer;
+const asMoney=Customer.money,validBases=new Set(["per_page","per_copy","flat"]);
+function optionLabel(rule){return rule.ruleKey.replace(/^(size|paper)_/,"").replaceAll("_"," ").replace(/\b[a-z]/g,c=>c.toUpperCase());}
+function chosenRule(){return allRules.find(rule=>rule.id===Number(pricingSelect.value)&&rule.serviceId===Number(serviceSelect.value));}
+function currentInput(){const rule=chosenRule();return{serviceId:Number(serviceSelect.value),pricingRuleId:rule?.id,pages:rule?.calculation==="per_page"?Number(pagesInput.value):1,copies:Number(copiesInput.value)};}
+function renderPricingOptions(){pricingSelect.replaceChildren();const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select a pricing option";pricingSelect.append(placeholder);
+ const options=allRules.filter(rule=>rule.serviceId===Number(serviceSelect.value)&&rule.isActive&&validBases.has(rule.calculation));
+ for(const rule of options){const option=document.createElement("option");option.value=rule.id;option.textContent=`${optionLabel(rule)} — ${rule.label} Â· ${asMoney(rule.amount)} ${rule.calculation==="flat"?"per order":rule.calculation==="per_page"?"per page":"per copy"}`;pricingSelect.append(option);}
+ document.getElementById("submit").disabled=!options.length;
+ if(!options.length)message.textContent="No active pricing options are available for this service.";
+}
+async function requestEstimate(){const seq=++estimateSequence,rule=chosenRule(),host=document.getElementById("breakdown"),submit=document.getElementById("submit");
+ latestEstimate=null;latestInputKey="";document.getElementById("total").textContent="-";document.getElementById("quantity").textContent="-";
+ pagesField.classList.toggle("hidden",rule?.calculation!=="per_page");pagesInput.required=rule?.calculation==="per_page";
+ if(!rule){host.textContent="Choose a service and pricing option to see an estimate.";submit.disabled=true;return false;}
+ const estimateInput=currentInput();host.textContent="Calculatingâ€¦";submit.disabled=true;
+ try{const result=await Customer.api("/api/pricing/estimate",{method:"POST",body:JSON.stringify(estimateInput)});if(seq!==estimateSequence)return false;
+  latestEstimate=result.estimate;latestInputKey=JSON.stringify(estimateInput);host.replaceChildren();
+  for(const line of latestEstimate.breakdown){const row=document.createElement("div");row.className="flex justify-between gap-3";const label=document.createElement("span");label.textContent=`${line.label} (${rule.calculation==="flat"?"per order":rule.calculation==="per_page"?"per page × pages × copies":"per copy × copies"})`;const amount=document.createElement("strong");amount.textContent=asMoney(latestEstimate.total);row.append(label,amount);host.append(row);}
+  document.getElementById("quantity").textContent=latestEstimate.quantity;document.getElementById("total").textContent=asMoney(latestEstimate.total);
+  message.textContent="";submit.disabled=false;return true;
+ }catch(error){if(seq!==estimateSequence)return false;host.textContent=error.message;message.textContent="";submit.disabled=true;return false;}}
+function serviceChanged(){latestEstimate=null;latestInputKey="";renderPricingOptions();pricingSelect.value="";requestEstimate();}
+async function initialize(){try{await Customer.requireCustomer();const [serviceData,ruleData]=await Promise.all([Customer.api("/api/services"),Customer.api("/api/pricing")]);
+ services=serviceData.services;allRules=ruleData.pricingRules.filter(rule=>rule.isActive&&validBases.has(rule.calculation)&&services.some(service=>service.id===rule.serviceId));
+ if(!services.length){message.textContent="No printing services are currently available.";document.getElementById("submit").disabled=true;return;}
+ for(const service of services){const option=document.createElement("option");option.value=service.id;option.textContent=service.name;serviceSelect.append(option);}serviceChanged();
+ }catch(error){message.textContent=error.message;document.getElementById("submit").disabled=true;}}
+serviceSelect.addEventListener("change",serviceChanged);
+pricingSelect.addEventListener("change",requestEstimate);
+form.addEventListener("input",event=>{if(event.target===serviceSelect||event.target===pricingSelect)return;clearTimeout(timer);timer=setTimeout(requestEstimate,180);});
+form.addEventListener("change",event=>{if(event.target===serviceSelect||event.target===pricingSelect)return;requestEstimate();});
+form.addEventListener("submit",async event=>{event.preventDefault();clearTimeout(timer);const button=document.getElementById("submit");button.disabled=true;message.textContent="Submitting your orderâ€¦";
+ try{await Customer.requireCustomer();if(!latestEstimate||latestInputKey!==JSON.stringify(currentInput())){await requestEstimate();if(!latestEstimate)throw new Error("A valid price estimate is required before placing an order.");}
+  if(!confirm(`Submit this printing order for ${Customer.money(latestEstimate.total)}?`)){button.disabled=false;message.textContent="Order submission cancelled.";return;}
+  const input=currentInput(),file=document.getElementById("attachment").files[0];
+  const body={...input,expectedTotal:latestEstimate.total,specialInstructions:form.elements.specialInstructions.value,fileName:file?.name||null};
+  const response=await Customer.api("/api/customer/orders",{method:"POST",body:JSON.stringify(body)});
+  if(file){const mime=file.type||({pdf:"application/pdf",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg"}[file.name.split(".").pop().toLowerCase()]);
+   if(!mime)throw new Error(`Order ${response.orderNumber} was created, but the file type is not supported. Reopen the order to retry with a PDF, PNG, or JPEG.`);
+   await Customer.api(`/api/customer/orders/${response.orderId}/attachments`,{method:"POST",headers:{"Content-Type":mime,"X-File-Name":encodeURIComponent(file.name)},body:file});}
+  location.href=`/order-details.html?id=${response.orderId}`;
+ }catch(error){message.textContent=error.message;if(error.message.includes("Pricing changed"))requestEstimate();button.disabled=false;}});
+document.getElementById("logout").addEventListener("click",Customer.logout);initialize();
+</script></body></html>

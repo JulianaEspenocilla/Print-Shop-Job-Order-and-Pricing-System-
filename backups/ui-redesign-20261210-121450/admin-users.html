@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Customer Management | Print Shop</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+  <header class="bg-blue-700 text-white shadow">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div>
+        <h1 class="text-xl font-bold">Print Shop · Admin</h1>
+      </div>
+      <nav class="flex flex-wrap gap-2 text-sm" aria-label="Administrator navigation">
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-dashboard.html">Overview</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/manage-orders.html">Orders</a>
+        <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-services.html">Services &amp; prices</a>
+        <a class="rounded bg-blue-600 px-3 py-2" href="/admin-users.html">Customers</a>
+        <button id="logoutButton" class="rounded bg-white/15 px-3 py-2 hover:bg-white/25">Log out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl px-5 py-8">
+    <div class="mb-5">
+      <h2 class="text-3xl font-bold">Customer Management</h2>
+      <p class="mt-1 text-slate-600">View registered customers and manage account access.</p>
+    </div>
+    <section class="rounded-xl bg-white p-5 shadow-sm">
+      <form id="filterForm" class="flex flex-wrap gap-2">
+        <label class="sr-only" for="searchInput">Search customers</label>
+        <input id="searchInput" type="search" placeholder="Search name or email"
+          class="min-w-[220px] flex-1 rounded-lg border border-slate-300 px-3 py-2">
+        <label class="sr-only" for="statusFilter">Filter by account status</label>
+        <select id="statusFilter" class="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <option value="">All account statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+        <button class="rounded-lg bg-slate-800 px-4 py-2 font-medium text-white">Search</button>
+      </form>
+      <p id="listMessage" class="my-3 text-sm" role="status" aria-live="polite"></p>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[680px] text-left text-sm">
+          <thead class="border-b bg-slate-50 text-slate-600">
+            <tr>
+              <th scope="col" class="p-3">Customer Name</th>
+              <th scope="col" class="p-3">Email</th>
+              <th scope="col" class="p-3">Account Status</th>
+              <th scope="col" class="p-3">Date Registered</th>
+              <th scope="col" class="p-3">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="customerRows">
+            <tr><td colspan="5" class="p-4 text-slate-500">Loading customers…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-4 flex items-center justify-between gap-3">
+        <button id="previousPage" class="rounded border px-3 py-2 disabled:opacity-40">Previous</button>
+        <span id="pageLabel" class="text-center text-sm text-slate-600"></span>
+        <button id="nextPage" class="rounded border px-3 py-2 disabled:opacity-40">Next</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="/admin-common.js"></script>
+  <script>
+    let currentPage = 1;
+    let pageCount = 1;
+    const byId = (id) => document.getElementById(id);
+
+    function showMessage(text, isError = false) {
+      const message = byId("listMessage");
+      message.textContent = text;
+      message.className = `my-3 text-sm ${isError ? "text-red-700" : "text-emerald-700"}`;
+    }
+
+    async function loadCustomers() {
+      showMessage("");
+      try {
+        const query = new URLSearchParams({
+          page: currentPage,
+          limit: 10,
+          search: byId("searchInput").value.trim(),
+          status: byId("statusFilter").value
+        });
+        const result = await Admin.api(`/api/users?${query}`);
+        pageCount = Math.max(1, result.pagination.pages);
+        byId("pageLabel").textContent =
+          `Page ${result.pagination.page} of ${pageCount} · ${result.pagination.total} customer(s)`;
+        byId("previousPage").disabled = currentPage <= 1;
+        byId("nextPage").disabled = currentPage >= pageCount;
+
+        const tbody = byId("customerRows");
+        tbody.replaceChildren();
+        if (!result.customers.length) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = 5;
+          cell.className = "p-4 text-slate-500";
+          cell.textContent = "No customers match your search.";
+          row.append(cell);
+          tbody.append(row);
+          return;
+        }
+        for (const customer of result.customers) renderCustomer(tbody, customer);
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+    }
+
+    function renderCustomer(tbody, customer) {
+      const row = document.createElement("tr");
+      row.className = "border-b last:border-0";
+      const values = [
+        customer.name,
+        customer.email,
+        customer.isActive ? "Active" : "Inactive",
+        customer.created_at ? new Date(`${customer.created_at}Z`).toLocaleDateString() : "—"
+      ];
+      for (const value of values) {
+        const cell = document.createElement("td");
+        cell.className = "p-3";
+        cell.textContent = String(value ?? "—");
+        row.append(cell);
+      }
+      const actions = document.createElement("td");
+      actions.className = "space-x-2 p-3";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = customer.isActive
+        ? "rounded bg-rose-50 px-3 py-1.5 font-medium text-rose-800"
+        : "rounded bg-emerald-50 px-3 py-1.5 font-medium text-emerald-800";
+      toggle.textContent = customer.isActive ? "Deactivate" : "Activate";
+      toggle.addEventListener("click", () => setCustomerActive(customer, !customer.isActive));
+      actions.append(toggle);
+      row.append(actions);
+      tbody.append(row);
+    }
+
+    async function setCustomerActive(customer, isActive) {
+      const action = isActive ? "activate" : "deactivate";
+      if (!confirm(`Are you sure you want to ${action} ${customer.name}'s account?`)) return;
+      try {
+        await Admin.api(`/api/users/${customer.id}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ isActive })
+        });
+        await loadCustomers();
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+    }
+
+    byId("filterForm").addEventListener("submit", (event) => {
+      event.preventDefault();
+      currentPage = 1;
+      loadCustomers();
+    });
+    byId("statusFilter").addEventListener("change", () => {
+      currentPage = 1;
+      loadCustomers();
+    });
+    byId("previousPage").addEventListener("click", () => {
+      if (currentPage > 1) { currentPage--; loadCustomers(); }
+    });
+    byId("nextPage").addEventListener("click", () => {
+      if (currentPage < pageCount) { currentPage++; loadCustomers(); }
+    });
+    byId("logoutButton").addEventListener("click", Admin.logout);
+    (async () => {
+      try {
+        if (await Admin.requireAdmin()) await loadCustomers();
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+    })();
+  </script>
+</body>
+</html>
