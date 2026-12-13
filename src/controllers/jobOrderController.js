@@ -57,15 +57,15 @@ export const createJobOrder = (req, res, next) => {
     `INSERT INTO job_orders
       (order_number, customer_id, file_name, paper_size, color_mode, pages,
        copies, binding_type, subtotal, total_price)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
     [orderNumber, req.auth.userId, file_name, paper_size, color_mode,
       pages, copies, binding_type, totalPrice, totalPrice],
-    function onInsert(error) {
+    function onInsert(error, result) {
       if (error) return next(error);
-      const orderId = this.lastID;
+      const orderId = result.rows[0].id;
       db.run(
         `INSERT INTO order_status_history (job_order_id, new_status, changed_by, note)
-         VALUES (?, 'Pending', ?, 'Order submitted')`,
+         VALUES ($1, 'Pending', $2, 'Order submitted') RETURNING id`,
         [orderId, req.auth.userId],
         (historyError) => {
           if (historyError) return next(historyError);
@@ -96,7 +96,7 @@ export const getOrderById = (req, res, next) => {
      FROM job_orders
      JOIN users ON users.id = job_orders.customer_id
      LEFT JOIN services ON services.id = job_orders.service_id
-     WHERE job_orders.id = ?`,
+     WHERE job_orders.id = $1`,
     [id],
     (error, order) => {
       if (error) return next(error);
@@ -112,7 +112,7 @@ export const getDashboardStats = (req, res, next) => {
   let where = "";
   const params = [];
   if (req.auth.role === "customer") {
-    where = "WHERE customer_id = ?";
+    where = "WHERE customer_id = $1";
     params.push(req.auth.userId);
   }
   db.all(`SELECT status, payment_status, total_price FROM job_orders ${where}`, params, (error, rows) => {

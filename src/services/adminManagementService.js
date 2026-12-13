@@ -1,9 +1,9 @@
 import db from "../db/database.js";
 
 const run = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 const get = (sql, params = []) => new Promise((resolve, reject) => {
@@ -35,7 +35,7 @@ export async function listAdminPayments({ status = "", page = 1, limit = 20 } = 
   }
   const allowed = ["Pending", "Succeeded", "Failed", "Cancelled"];
   if (status && !allowed.includes(status)) throw fail(400, "Choose a valid payment status.");
-  const where = status ? "WHERE payments.status = ?" : "";
+  const where = status ? "WHERE payments.status = $1" : "";
   const params = status ? [status] : [];
   const count = await get(
     `SELECT COUNT(*) AS total FROM payments ${where}`, params
@@ -50,7 +50,7 @@ export async function listAdminPayments({ status = "", page = 1, limit = 20 } = 
      JOIN users ON users.id = job_orders.customer_id
      ${where}
      ORDER BY payments.created_at DESC, payments.id DESC
-     LIMIT ? OFFSET ?`,
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, limit, (page - 1) * limit]
   );
   return {
@@ -66,7 +66,7 @@ export async function confirmAdminPayment(paymentId, referenceNo) {
     throw fail(400, "Enter a payment reference between 3 and 100 characters.");
   }
   const payment = await get(
-    "SELECT id, job_order_id, status, provider FROM payments WHERE id = ?", [id]
+    "SELECT id, job_order_id, status, provider FROM payments WHERE id = $1", [id]
   );
   if (!payment) return null;
   if (payment.status !== "Pending") throw fail(409, "Only pending payments can be confirmed.");
@@ -77,17 +77,17 @@ export async function confirmAdminPayment(paymentId, referenceNo) {
   const reference = referenceNo.trim();
   try {
     const updated = await run(
-      `UPDATE payments SET status = 'Succeeded', reference_no = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND status = 'Pending'`,
+      `UPDATE payments SET status = 'Succeeded', reference_no = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2 AND status = 'Pending'`,
       [reference, id]
     );
-    if (!updated.changes) throw fail(409, "This payment was already updated.");
+    if (!updated.rowCount) throw fail(409, "This payment was already updated.");
     await run(
-      "UPDATE job_orders SET payment_status = 'Paid', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      "UPDATE job_orders SET payment_status = 'Paid', updated_at = CURRENT_TIMESTAMP WHERE id = $1",
       [payment.job_order_id]
     );
   } catch (error) {
-    if (error.code === "SQLITE_CONSTRAINT") {
+    if (error.code === "23505" || error.code === "SQLITE_CONSTRAINT") {
       throw fail(409, "That payment reference is already attached to another transaction.");
     }
     throw error;
@@ -97,16 +97,16 @@ export async function confirmAdminPayment(paymentId, referenceNo) {
             payments.reference_no, payments.status, payments.updated_at,
             job_orders.order_number
      FROM payments JOIN job_orders ON job_orders.id = payments.job_order_id
-     WHERE payments.id = ?`,
+     WHERE payments.id = $1`,
     [id]
   );
 }
 
 export async function getAdminReport({ period = "daily", from, to } = {}) {
   const periodExpression = {
-    daily: "date(job_orders.created_at)",
-    weekly: "strftime('%Y-W%W', job_orders.created_at)",
-    monthly: "strftime('%Y-%m', job_orders.created_at)"
+    daily: "job_orders.created_at::date",
+    weekly: `TO_CHAR(job_orders.created_at, 'IYYY-"W"IW')`,
+    monthly: "TO_CHAR(job_orders.created_at, 'YYYY-MM')"
   }[period];
   if (!periodExpression) throw fail(400, "Period must be daily, weekly, or monthly.");
   for (const [label, date] of [["from", from], ["to", to]]) {
@@ -118,8 +118,8 @@ export async function getAdminReport({ period = "daily", from, to } = {}) {
   if (from && to && from > to) throw fail(400, "The from date must be on or before the to date.");
   const clauses = [];
   const params = [];
-  if (from) { clauses.push("date(job_orders.created_at) >= date(?)"); params.push(from); }
-  if (to) { clauses.push("date(job_orders.created_at) <= date(?)"); params.push(to); }
+  if (from) { clauses.push(`job_orders.created_at::date >= $${params.length + 1}::date`); params.push(from); }
+  if (to) { clauses.push(`job_orders.created_at::date <= $${params.length + 1}::date`); params.push(to); }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   const [summary, orderGroups, salesGroups, statusGroups, popularServices] = await Promise.all([
     get(
@@ -188,7 +188,7 @@ export async function updateSystemSettings(input) {
   for (const [key, value] of Object.entries(input)) {
     await run(
       `INSERT INTO system_settings (setting_key, setting_value, updated_at)
-       VALUES (?, ?, CURRENT_TIMESTAMP)
+       VALUES ($1, $2, CURRENT_TIMESTAMP)
        ON CONFLICT(setting_key) DO UPDATE SET
          setting_value = excluded.setting_value, updated_at = CURRENT_TIMESTAMP`,
       [key, value.trim()]

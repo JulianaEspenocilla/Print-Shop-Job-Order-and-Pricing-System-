@@ -18,7 +18,7 @@ Print orders may include several print specifications, files, prices, and produc
 - Let customers select a service, get a price estimate, submit an order, upload print files, and track payment and order status.
 - Let Admin manage customers, staff, services, pricing, orders, payments, reports, and settings.
 - Let Staff access only assigned orders and their attachments and update production status.
-- Keep order and payment information in a SQLite database.
+- Keep order and payment information in a PostgreSQL database.
 
 **Intended users**
 
@@ -46,12 +46,12 @@ Print orders may include several print specifications, files, prices, and produc
 | Area | Project implementation |
 |---|---|
 | Language | JavaScript using ES Modules |
-| Runtime | Node.js 24.20.0 was available during inspection. `package.json` does not declare a minimum Node.js version. |
+| Runtime | Node.js 20.12.0 or newer (declared in `package.json`). |
 | Framework | Express.js 5.3.x |
-| Database | SQLite, accessed through `sqlite3` |
+| Database | PostgreSQL, accessed through `pg` |
 | Frontend | Static HTML, CSS, and browser JavaScript |
 | Frontend library | Tailwind CSS 4.3.x is a dependency; several pages load Tailwind from its CDN. |
-| npm packages | `axios`, `bcrypt`, `express`, `jsonwebtoken`, `resend`, `sqlite3`, `tailwindcss` |
+| npm packages | `axios`, `bcrypt`, `express`, `jsonwebtoken`, `pg`, `resend`, `tailwindcss` |
 | Testing | Node.js built-in `node:test`, `node:assert/strict`, and built-in `fetch()` |
 | Hosting | No deployment platform or public URL was found in the project configuration. |
 
@@ -65,7 +65,7 @@ See the full [System Architecture page](docs/architecture.html). When the applic
 flowchart TD
   U[Admin, Staff, Customer] -->|Browser pages; HTTP/HTTPS JSON| FE[Static HTML, CSS, JavaScript]
   FE -->|API requests with login token| BE[Node.js and Express.js<br/>routes, middleware, controllers, services]
-  BE -->|SQL queries| DB[(SQLite<br/>users, services, pricing_rules,<br/>job_orders, order_items, uploaded_files,<br/>payments, claim_codes, notifications,<br/>order_status_history, system_settings)]
+  BE -->|SQL queries| DB[(PostgreSQL<br/>users, services, pricing_rules,<br/>job_orders, order_items, uploaded_files,<br/>payments, claim_codes, notifications,<br/>order_status_history, system_settings)]
   BE -->|Sandbox invoice request and callback| X[Xendit Sandbox]
   BE -->|Completion email, when configured| R[Resend]
   BE -->|QR payload URL| QR[QR Server]
@@ -85,7 +85,7 @@ No course syllabus document was included in the project. The table maps common I
 | Authentication | `authenticateUser()` and `verifyAccessToken()` in `src/services/authService.js`. |
 | Authorization / role-based access | `authenticate()` and `allowRoles()` in `src/middleware/auth.js`. |
 | Password security | `bcrypt` use in `src/services/authService.js` and account services. |
-| Relational database / SQL | Table definitions in `src/db/schema.js`; SQLite connection in `src/db/database.js`. |
+| Relational database / SQL | PostgreSQL table definitions in `src/db/schema.js`; connection pool in `src/db/database.js`. |
 | Database initialization and migration | `initializeDatabase()` in `src/db/init-db.js`. |
 | Business rules / validation | `calculateEstimate()` and `createCustomerOrder()` in `src/services/customerService.js`; catalog validation in `src/services/catalogService.js`. |
 | File handling | Upload and attachment methods in `src/services/customerService.js`; authorized routes in customer, Staff, and Admin controllers. |
@@ -156,20 +156,22 @@ For exact validation and field names, see the corresponding route, controller, a
 | Service | Documentation / link | Purpose in this project | Key required? |
 |---|---|---|---|
 | Xendit Invoice API | [Xendit API documentation](https://docs.xendit.co/) | Creates hosted payment invoices using `https://api.xendit.co/v2/invoices`; callback route verifies updates. | Yes. Server-side sandbox secret and callback token are configured through environment variables. |
-| Resend | [Resend Node.js documentation](https://resend.com/nodejs) | Sends order completion email when configured. | Yes. `RESEND_API_KEY` is read by the email service but is not currently listed in `.env.example`. |
+| Resend | [Resend Node.js documentation](https://resend.com/nodejs) | Sends order completion email when configured. | Optional. Set `RESEND_API_KEY` and, for a verified sender, `EMAIL_FROM`. |
 | QR Server | [QR Server API](https://goqr.me/api/) | A QR payload URL is saved for pickup claim codes. | No project API key is shown in the code. |
 
 **Payment mode:** The implementation accepts Xendit sandbox configuration only. Do not use production credentials with this project. Public webhook delivery and production payment operation have not been verified. The customer's return to the website is not treated as payment verification.
 
 ## 9. Installation and Run
 
-Prerequisites: Node.js and npm. Node.js 24.20.0 was used for the recorded local test run; the project does not declare a minimum runtime version.
+Prerequisites: Node.js 20.12.0 or newer, npm, and a PostgreSQL database.
+
+Install the exact dependencies from the lockfile:
 
 ```bash
-npm install
+npm ci
 ```
 
-Create a local `.env` based on `.env.example`, then set at least a strong `JWT_SECRET`. Start the app:
+Copy `.env.example` to `.env`. Set `DATABASE_URL` to a PostgreSQL connection string and replace `JWT_SECRET` with a private random value at least 32 characters long. Start the server:
 
 ```bash
 npm start
@@ -181,30 +183,35 @@ For development with Node's watch mode:
 npm run dev
 ```
 
-Open `http://localhost:3000`. The architecture page is at `http://localhost:3000/architecture`. `npm start` runs the `prestart` script, which invokes `npm install` before starting the server.
+The server creates or updates the required PostgreSQL schema during startup. Open `http://localhost:3000`; the health endpoint is `http://localhost:3000/api/health` and the architecture page is `http://localhost:3000/architecture`.
 
 ## 10. Environment Variables
 
-This table matches the variables currently present in `.env.example`. Never commit real secrets.
+Set environment variables in the host dashboard in deployment. Do not commit `.env` or paste secret values into source files.
 
-| Variable | Example in `.env.example` | Purpose |
+| Variable | Required? | Purpose |
 |---|---|---|
-| `PORT` | `3000` | HTTP server port. |
-| `JWT_SECRET` | Placeholder | Signs and verifies login tokens; server requires at least 32 characters. |
-| `DB_PATH` | `./printshop.db` | SQLite database file location. |
-| `DEFAULT_ADMIN_PASSWORD` | Placeholder | Password used by `npm run seed:accounts` for its configured Admin account. |
-| `XENDIT_MODE` | `sandbox` | Must be `sandbox` for the implemented checkout integration. |
-| `XENDIT_SECRET_KEY` | Development-key placeholder | Xendit sandbox API credential. |
-| `XENDIT_CALLBACK_TOKEN` | Placeholder | Shared token used to verify callbacks. |
-| `PUBLIC_BASE_URL` | Placeholder URL | Public base URL used when building payment redirects. |
-| `PAYMENT_SUCCESS_URL` | Placeholder URL | Optional success redirect URL. |
-| `PAYMENT_FAILURE_URL` | Placeholder URL | Optional failure redirect URL. |
+| `DATABASE_URL` | Yes | PostgreSQL connection string. Use the URL for the database you intend this service to use. |
+| `JWT_SECRET` | Yes | Signs login tokens; the server will not start if it is missing or shorter than 32 characters. |
+| `NODE_ENV` | Render: yes | Set to `production` on Render to enable PostgreSQL TLS options. |
+| `PORT` | No | Render supplies this automatically. The local default is `3000`. |
+| `PUBLIC_BASE_URL` | Payments only | Public HTTPS URL of the deployed app, used to create payment return links. |
+| `DEFAULT_ADMIN_PASSWORD` | Only for account seeding | Password for the initial `admin@printshop.com` account created by `npm run seed:accounts`. This script does not reset an existing account. Do not run it unless intended. |
+| `RESEND_API_KEY` | Email only | Resend API key. Without it, email sending returns a configuration error; it is not needed to start the app. |
+| `EMAIL_FROM` | Optional for email | Verified sender address for Resend; defaults to `onboarding@resend.dev`. |
+| `XENDIT_MODE` | Payments only | Must be `sandbox`; this application currently accepts sandbox mode only. |
+| `XENDIT_SECRET_KEY` | Payments only | Xendit sandbox API credential. |
+| `XENDIT_CALLBACK_TOKEN` | Payments only | Shared token used to verify Xendit callbacks. |
+| `PAYMENT_SUCCESS_URL` | Optional for payments | Overrides the success return URL; otherwise `PUBLIC_BASE_URL/payment.html` is used. |
+| `PAYMENT_FAILURE_URL` | Optional for payments | Overrides the failure return URL; otherwise `PUBLIC_BASE_URL/payment.html` is used. |
+| `PGSCHEMA` | No | Optional PostgreSQL schema search path. Leave unset for the default schema. |
+| `SEED_DEMO_PASSWORD` | Demo seeding only | Required to run `npm run seed` in production. Never use demo seeding for a database with records to preserve. |
 
-The source also reads `RESEND_API_KEY`, `EMAIL_FROM`, and `SEED_DEMO_PASSWORD`. These are not currently included in `.env.example`; configure them only if using those features. Never place secrets in frontend files.
+`XENDIT_MODE=sandbox` and safe placeholders are shown in `.env.example`. Payment checkout and email are optional integrations: the app can start without their credentials, but their relevant operations will not succeed until configured. Do not put credentials in frontend files.
 
 ## 11. Database Setup and Sample Data
 
-The app uses SQLite. Table definitions and relationships are in [`src/db/schema.js`](src/db/schema.js); initialization and compatibility updates are in [`src/db/init-db.js`](src/db/init-db.js).
+The app uses PostgreSQL. Table definitions and relationships are in [`src/db/schema.js`](src/db/schema.js); idempotent initialization and compatibility updates are in [`src/db/init-db.js`](src/db/init-db.js). The server runs this initialization at startup; `npm run db:migrate` runs the same initializer explicitly.
 
 ```mermaid
 erDiagram
@@ -220,7 +227,7 @@ erDiagram
   job_orders ||--o{ order_status_history : records
 ```
 
-`npm run seed` runs the demo seeder. **Do not run it against a database containing data you need to preserve.** It initializes the configured database, upserts demo accounts and services, and replaces its own demo orders and related demo rows/files. Use a disposable database by setting `DB_PATH` to a temporary file. The seed script has not been run as part of preparing this README.
+`npm run seed` runs the demo seeder. **Do not run it against a database containing data you need to preserve.** It initializes the configured PostgreSQL database, upserts demo accounts and services, and replaces its own demo orders and related demo rows/files. Use a separate, disposable PostgreSQL database for demo seeding. The seeder has not been run against the deployment database.
 
 The following are counts the seed script is written to create or ensure; these are **not a count of the current local database**. The actual database was not queried for this documentation.
 
@@ -254,32 +261,30 @@ These are test/demo credentials only. Change the demo password for local demonst
 
 ## 12. Testing
 
-Run the built-in Node.js test runner:
+Run the configured tests:
 
 ```bash
 npm test
 ```
 
-Tests use `node:test` and `node:assert/strict`. API tests start Express on an available temporary port, use a temporary SQLite database, and mock external email/payment requests where applicable. Coverage includes authentication, customer and Admin API behavior, order/pricing validation, Staff and order authorization in applicable test files, database initialization/migration, email behavior, and payment callback validation.
+Tests use `node:test` and `node:assert/strict`. PostgreSQL integration tests require `TEST_DATABASE_URL` pointing to a **disposable PostgreSQL database** whose database name ends in a distinct `test`, `testing`, `ci`, or `disposable` segment (for example, `printshop_test`). The test code uses this variable only, rejects a target with the same database name as `DATABASE_URL`, creates a uniquely named temporary schema, and drops only that schema afterward. It exercises initialization, customer/admin authentication, order creation/cancellation/status changes, manual and Xendit callback payment updates, file storage/retrieval, and idempotent seeding within that temporary schema. The test database itself must contain no important data. Never use a production URL. Set `TEST_DATABASE_URL` in the test process environment; when using a remote Render database, set `NODE_ENV=production` so the test pool uses the application's TLS settings. Without `TEST_DATABASE_URL`, PostgreSQL integration tests are reported as skipped. PostgreSQL URL-safety and compatibility unit tests do not require a database.
 
-`npm test` was run on December 10, 2026 for the AI Slop vs. Engineered System activity: **66 passed, 0 failed**. The actual output from this run is saved in [`docs/engineered-test-results.txt`](docs/engineered-test-results.txt). The older [`docs/test-results.txt`](docs/test-results.txt) was not overwritten.
+Some older tests in `test/` still assume a SQLite adapter and remain outside the active test command; they have not been deleted. The PostgreSQL integration test covers the main demo workflows, but its results require a disposable `TEST_DATABASE_URL` and have not been run against a live PostgreSQL server in this environment.
 
-## 13. Deployment
+## 13. Deploying on Render
 
-No deployment provider, GitHub remote, CI/CD configuration, public live URL, or provider free-tier limit was verified in the project. Therefore this project is documented as locally runnable, not confirmed as publicly deployed.
+The included [`render.yaml`](render.yaml) defines one free Node web service; it does not create a PostgreSQL database. The service uses `npm ci` to install dependencies, `npm start` to run the existing server, and `/api/health` for health checks. `package.json` requires Node.js 20.12.0 or newer.
 
-**Deployment steps once a provider is selected:**
+1. Make sure the project is pushed to the GitHub repository you intend to deploy.
+2. In Render, create or select a PostgreSQL database. Do not use a production database for testing. Copy its connection URL.
+3. In Render, create a **Blueprint** from the repository and review the service before creating it. The Blueprint asks for `DATABASE_URL` and `JWT_SECRET`; provide the database URL and a private random secret of at least 32 characters. Do not replace an existing production JWT secret unless you intend to invalidate current login tokens.
+4. Confirm the web service settings: build command `npm ci`, start command `npm start`, health check path `/api/health`. Set `NODE_ENV` to `production`.
+5. Wait for the deployment to finish, then open `https://<your-service>.onrender.com/api/health`. A successful response is `{"status":"ok"}`.
+6. If the database is new and you need the built-in admin account, set `DEFAULT_ADMIN_PASSWORD` and run `npm run seed:accounts` **once** in the Render shell. This only creates the account if absent; it does not reset an existing account. Do not run the demo seeder against data you want to keep.
+7. For email, add `RESEND_API_KEY` and optionally `EMAIL_FROM` using a sender verified with Resend.
+8. For sandbox payments, add `XENDIT_MODE=sandbox`, `XENDIT_SECRET_KEY`, `XENDIT_CALLBACK_TOKEN`, and `PUBLIC_BASE_URL=https://<your-service>.onrender.com`. Set return URLs if needed, then configure the Xendit callback URL as `https://<your-service>.onrender.com/api/payments/xendit-webhook`. Payments remain in sandbox; production payment mode is not supported by this application.
 
-1. Push the reviewed project to the intended GitHub repository.
-2. Choose a Node.js host and configure its start command as `npm start`.
-3. Set the required environment variables on the host; do not upload `.env`.
-4. Provide persistent storage for the SQLite database file, or select a managed database before scaling beyond a single-instance demonstration.
-5. Set the public base and payment redirect URLs.
-6. Configure the Xendit sandbox callback URL and token, then verify callbacks in a test environment.
-7. Configure Resend sender details and verify email delivery.
-8. Test the deployed site and `/architecture` route before sharing the URL.
-
-**Free-tier limits encountered:** None verified; no hosting provider was configured or tested.
+The database URL and secrets must be set in Render's environment settings, not committed to this repository. A deployed Render service and its health endpoint have not been verified from this repository.
 
 ## 14. AI Slop vs. Engineered Comparison
 
@@ -291,7 +296,7 @@ This activity compares a standalone, mock-only Create Order screen with the exis
 - **Comparison page:** [Architecture — AI Slop comparison](/architecture#ai-slop-comparison)
 - **Screenshot files:** `public/comparison-assets/`
 
-Screenshots were captured at matching viewports using the isolated mock and the existing application. The engineered workflow screenshot shows a test order created only in a disposable SQLite database; it is not a real customer order.
+Screenshots were captured at matching viewports using the isolated mock and the existing application. The engineered workflow screenshot shows a test order created only in a disposable test database; it is not a real customer order.
 
 | View | AI Slop | Properly Engineered System |
 |---|---|---|

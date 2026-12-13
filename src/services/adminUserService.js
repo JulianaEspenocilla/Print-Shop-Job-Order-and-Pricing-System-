@@ -2,9 +2,9 @@ import bcrypt from "bcrypt";
 import db from "../db/database.js";
 
 const run = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 const get = (sql, params = []) => new Promise((resolve, reject) => {
@@ -42,18 +42,19 @@ export async function listManagedUsers(query = {}) {
   const where = ["role = 'customer'"];
   const params = [];
   if (status) {
-    where.push("is_active = ?");
+    where.push(`is_active = $${params.length + 1}`);
     params.push(status === "active" ? 1 : 0);
   }
   if (search) {
-    where.push("(name LIKE ? OR email LIKE ?)");
+    const p = params.length + 1;
+    where.push(`(name LIKE $${p} OR email LIKE $${p + 1})`);
     params.push(`%${search}%`, `%${search}%`);
   }
   const clause = `WHERE ${where.join(" AND ")}`;
   const count = await get(`SELECT COUNT(*) AS total FROM users ${clause}`, params);
   const users = await all(
     `SELECT id, name, email, is_active, created_at
-     FROM users ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+     FROM users ${clause} ORDER BY created_at DESC, id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, limit, (page - 1) * limit]
   );
   return {
@@ -70,7 +71,7 @@ export async function getManagedUser(userId) {
 
   const user = await get(
     `SELECT id, name, email, role, is_active, created_at
-     FROM users WHERE id = ?`,
+     FROM users WHERE id = $1`,
     [id]
   );
   if (!user) return null;
@@ -90,28 +91,28 @@ export async function setCustomerActive(customerId, input = {}) {
   if (!input || typeof input !== "object" || typeof input.isActive !== "boolean") {
     throw fail(400, "Account status must be true or false.");
   }
-  const target = await get("SELECT id, role FROM users WHERE id = ?", [id]);
+  const target = await get("SELECT id, role FROM users WHERE id = $1", [id]);
   if (!target) return null;
   if (target.role !== "customer") throw fail(409, "Only customer account status can be changed here.");
   const result = await run(
-    `UPDATE users SET is_active = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND role = 'customer'`,
+    `UPDATE users SET is_active = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND role = 'customer'`,
     [Number(input.isActive), id]
   );
-  if (!result.changes) return null;
+  if (!result.rowCount) return null;
   return { id, role: "customer", isActive: input.isActive };
 }
 
 export async function deactivateManagedUser(customerId) {
   const id = validId(customerId);
-  const target = await get("SELECT id, role FROM users WHERE id = ?", [id]);
+  const target = await get("SELECT id, role FROM users WHERE id = $1", [id]);
   if (!target) return false;
   if (target.role !== "customer") throw fail(409, "Administrator accounts cannot be deactivated here.");
   const result = await run(
-    "UPDATE users SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND role = 'customer'",
+    "UPDATE users SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND role = 'customer'",
     [id]
   );
-  return result.changes > 0;
+  return result.rowCount > 0;
 }
 
 export async function listManagedStaff(query = {}) {
@@ -123,11 +124,12 @@ export async function listManagedStaff(query = {}) {
   const where = ["role = 'staff'"];
   const params = [];
   if (status) {
-    where.push("is_active = ?");
+    where.push(`is_active = $${params.length + 1}`);
     params.push(status === "active" ? 1 : 0);
   }
   if (search) {
-    where.push("(name LIKE ? OR email LIKE ?)");
+    const p = params.length + 1;
+    where.push(`(name LIKE $${p} OR email LIKE $${p + 1})`);
     params.push(`%${search}%`, `%${search}%`);
   }
   const staff = await all(
@@ -152,18 +154,19 @@ export async function createManagedStaff(input = {}) {
   if (password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
     throw fail(400, "Password must be at least 8 characters and no more than 72 bytes.");
   }
-  const existing = await get("SELECT id FROM users WHERE email = ? COLLATE NOCASE", [email]);
+  const existing = await get("SELECT id FROM users WHERE email = $1", [email]);
   if (existing) throw fail(409, "An account with this email already exists.");
   const passwordHash = await bcrypt.hash(password, 12);
   try {
     const created = await run(
       `INSERT INTO users (name, email, password, role, is_active)
-       VALUES (?, ?, ?, 'staff', 1)`,
+       VALUES ($1, $2, $3, 'staff', 1) RETURNING id`,
       [name, email, passwordHash]
     );
     return { id: created.id, name, email, role: "staff", isActive: true };
   } catch (cause) {
-    if (cause.code === "SQLITE_CONSTRAINT" && /users\.email/i.test(cause.message)) {
+    if (cause.code === "23505" ||
+        (cause.code === "SQLITE_CONSTRAINT" && /users\.email/i.test(cause.message))) {
       throw fail(409, "An account with this email already exists.");
     }
     throw cause;
@@ -176,10 +179,10 @@ export async function setStaffActive(staffId, input = {}) {
     throw fail(400, "Account status must be true or false.");
   }
   const result = await run(
-    `UPDATE users SET is_active = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND role = 'staff'`,
+    `UPDATE users SET is_active = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND role = 'staff'`,
     [Number(input.isActive), id]
   );
-  if (!result.changes) return null;
+  if (!result.rowCount) return null;
   return { id, role: "staff", isActive: input.isActive };
 }

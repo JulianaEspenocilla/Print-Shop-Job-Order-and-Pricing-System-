@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import db from "../db/database.js";
 
 const run = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 const get = (sql, params = []) => new Promise((resolve, reject) => {
@@ -117,14 +117,14 @@ export async function calculateEstimate(rawInput) {
   const input = normalizePricingInput(rawInput);
   const service = await get(
     `SELECT id, name, is_available
-     FROM services WHERE id = ? AND is_available = 1`,
+     FROM services WHERE id = $1 AND is_available = 1`,
     [input.serviceId]
   );
   if (!service) fail(404, "The selected printing service is unavailable.");
 
   const rules = await all(
     `SELECT id, rule_key, label, amount, calculation
-     FROM pricing_rules WHERE service_id = ? AND is_active = 1 ORDER BY id`,
+     FROM pricing_rules WHERE service_id = $1 AND is_active = 1 ORDER BY id`,
     [service.id]
   );
   const autoAliases = autoRuleAliases(input);
@@ -252,7 +252,7 @@ export async function createCustomerOrder(customerId, body = {}) {
       (order_number, customer_id, service_id, file_name, paper_size, paper_type,
        color_mode, print_sides, pages, copies, binding_type, special_instructions,
        preferred_pickup_date, subtotal, total_price, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'Pending') RETURNING id`,
     [orderNumber, customerId, quote.service.id, fileName, specs.paperSize,
       specs.paperType, specs.colorMode, specs.printSides, specs.pages, specs.copies,
       specs.bindingType, instructions.trim(), pickupDate, quote.subtotal, quote.total]
@@ -260,7 +260,7 @@ export async function createCustomerOrder(customerId, body = {}) {
   await run(
     `INSERT INTO order_items
       (job_order_id, service_id, description, specifications_json, quantity, unit_price, line_total)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
     [inserted.id, quote.service.id, quote.service.name, JSON.stringify({
       ...specs,
       pricingRuleId: body.pricingRuleId ?? null,
@@ -270,7 +270,7 @@ export async function createCustomerOrder(customerId, body = {}) {
   );
   await run(
     `INSERT INTO order_status_history(job_order_id, previous_status, new_status, changed_by, note)
-     VALUES (?, NULL, 'Pending', ?, 'Customer submitted job order')`,
+     VALUES ($1, NULL, 'Pending', $2, 'Customer submitted job order') RETURNING id`,
     [inserted.id, customerId]
   );
   return {
@@ -288,17 +288,18 @@ export async function listCustomerOrders(customerId, query = {}) {
       !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
     fail(400, "Page must be positive and limit must be between 1 and 100.");
   }
-  const clauses = ["job_orders.customer_id = ?"];
+  const clauses = ["job_orders.customer_id = $1"];
   const params = [customerId];
   const statuses = ["Pending", "Approved", "In Progress", "Ready for Pickup", "Completed", "Cancelled"];
   if (query.status) {
     if (!statuses.includes(query.status)) fail(400, "Choose a valid order status filter.");
     clauses.push(`(CASE WHEN job_orders.status IN ('Processing','Printing','Quality Checking')
-      THEN 'In Progress' ELSE job_orders.status END) = ?`);
+      THEN 'In Progress' ELSE job_orders.status END) = $2`);
     params.push(query.status);
   }
   if (typeof query.search === "string" && query.search.trim()) {
-    clauses.push("(job_orders.order_number LIKE ? OR services.name LIKE ?)");
+    const p = params.length + 1;
+    clauses.push(`(job_orders.order_number LIKE $${p} OR services.name LIKE $${p + 1})`);
     const term = `%${query.search.trim().slice(0, 100)}%`;
     params.push(term, term);
   }
@@ -318,7 +319,7 @@ export async function listCustomerOrders(customerId, query = {}) {
             (SELECT COUNT(*) FROM uploaded_files WHERE job_order_id = job_orders.id) AS attachment_count
      FROM job_orders LEFT JOIN services ON services.id = job_orders.service_id
      ${where}
-     ORDER BY job_orders.created_at DESC, job_orders.id DESC LIMIT ? OFFSET ?`,
+     ORDER BY job_orders.created_at DESC, job_orders.id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, limit, (page - 1) * limit]
   );
   return {
@@ -337,12 +338,12 @@ export async function cancelCustomerOrder(customerId, orderId) {
     `UPDATE job_orders
      SET status = 'Cancelled', cancelled_at = CURRENT_TIMESTAMP,
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND customer_id = ? AND status = 'Pending'`,
+     WHERE id = $1 AND customer_id = $2 AND status = 'Pending'`,
     [id, customerId]
   );
-  if (!result.changes) {
+  if (!result.rowCount) {
     const order = await get(
-      "SELECT id, status FROM job_orders WHERE id = ? AND customer_id = ?",
+      "SELECT id, status FROM job_orders WHERE id = $1 AND customer_id = $2",
       [id, customerId]
     );
     if (!order) return null;
@@ -354,12 +355,12 @@ export async function cancelCustomerOrder(customerId, orderId) {
   await run(
     `INSERT INTO order_status_history
       (job_order_id, previous_status, new_status, changed_by, note)
-     VALUES (?, 'Pending', 'Cancelled', ?, 'Cancelled by customer before administrator approval')`,
+     VALUES ($1, 'Pending', 'Cancelled', $2, 'Cancelled by customer before administrator approval') RETURNING id`,
     [id, customerId]
   );
   return get(
     `SELECT id, order_number, status, payment_status, cancelled_at
-     FROM job_orders WHERE id = ?`,
+     FROM job_orders WHERE id = $1`,
     [id]
   );
 }
@@ -373,7 +374,7 @@ export async function getCustomerOrderDetails(customerId, orderId) {
               THEN 'In Progress' ELSE job_orders.status END AS current_status,
             services.name AS service_name
      FROM job_orders LEFT JOIN services ON services.id = job_orders.service_id
-     WHERE job_orders.id = ? AND job_orders.customer_id = ?`,
+     WHERE job_orders.id = $1 AND job_orders.customer_id = $2`,
     [id, customerId]
   );
   if (!order) return null;
@@ -382,27 +383,27 @@ export async function getCustomerOrderDetails(customerId, orderId) {
   // Keep the response field for existing clients while never exposing internal Staff notes.
   order.production_note = "";
   const [items, history, payments, attachments] = await Promise.all([
-    all("SELECT description, specifications_json, quantity, unit_price, line_total FROM order_items WHERE job_order_id = ? ORDER BY id", [id]),
+    all("SELECT description, specifications_json, quantity, unit_price, line_total FROM order_items WHERE job_order_id = $1 ORDER BY id", [id]),
     all(
       `SELECT previous_status, new_status, note, created_at
-       FROM order_status_history WHERE job_order_id = ? ORDER BY id`,
+       FROM order_status_history WHERE job_order_id = $1 ORDER BY id`,
       [id]
     ),
     all(
       `SELECT amount, provider, reference_no, status, checkout_url, created_at
-       FROM payments WHERE job_order_id = ? ORDER BY id DESC`,
+       FROM payments WHERE job_order_id = $1 ORDER BY id DESC`,
       [id]
     ),
     all(
       `SELECT id, original_name, mime_type, size_bytes, created_at
-       FROM uploaded_files WHERE job_order_id = ? ORDER BY id`,
+       FROM uploaded_files WHERE job_order_id = $1 ORDER BY id`,
       [id]
     )
   ]);
   let claim = null;
   if (["Ready for Pickup", "Completed"].includes(order.status)) {
     const row = await get(
-      "SELECT qr_payload, issued_at, redeemed_at FROM claim_codes WHERE job_order_id = ?",
+      "SELECT qr_payload, issued_at, redeemed_at FROM claim_codes WHERE job_order_id = $1",
       [id]
     );
     if (row) claim = { code: order.claim_code, qrPayload: row.qr_payload, issuedAt: row.issued_at, redeemedAt: row.redeemed_at };
@@ -452,7 +453,7 @@ export async function saveCustomerAttachment(customerId, orderId, file, original
     fail(400, "File name must be 1–180 characters.");
   }
   const order = await get(
-    "SELECT id, status FROM job_orders WHERE id = ? AND customer_id = ?",
+    "SELECT id, status FROM job_orders WHERE id = $1 AND customer_id = $2",
     [id, customerId]
   );
   if (!order) return null;
@@ -461,10 +462,11 @@ export async function saveCustomerAttachment(customerId, orderId, file, original
   }
   const usage = await get(
     `SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS total_bytes
-     FROM uploaded_files WHERE job_order_id = ?`,
+     FROM uploaded_files WHERE job_order_id = $1`,
     [id]
   );
-  if (usage.count >= 5 || usage.total_bytes + file.length > 20 * 1024 * 1024) {
+  if (Number(usage.count) >= 5 ||
+      Number(usage.total_bytes) + file.length > 20 * 1024 * 1024) {
     fail(409, "An order can have up to five attachments and 20 MB total.");
   }
   const safeName = originalName.replace(/[\\/\r\n\0]/g, "_").trim();
@@ -472,11 +474,11 @@ export async function saveCustomerAttachment(customerId, orderId, file, original
   const result = await run(
     `INSERT INTO uploaded_files
       (job_order_id, storage_key, original_name, mime_type, size_bytes, file_data)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
     [id, storageKey, safeName, mimeType, file.length, file]
   );
   await run(
-    "UPDATE job_orders SET file_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    "UPDATE job_orders SET file_name = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
     [safeName, id]
   );
   return { id: result.id, originalName: safeName, mimeType, sizeBytes: file.length };
@@ -488,14 +490,14 @@ export async function getCustomerAttachment(customerId, attachmentId) {
   return get(
     `SELECT uploaded_files.original_name, uploaded_files.mime_type, uploaded_files.file_data
      FROM uploaded_files JOIN job_orders ON job_orders.id = uploaded_files.job_order_id
-     WHERE uploaded_files.id = ? AND job_orders.customer_id = ?`,
+     WHERE uploaded_files.id = $1 AND job_orders.customer_id = $2`,
     [id, customerId]
   );
 }
 
 export async function getCustomerDashboard(customerId) {
   const rows = await all(
-    "SELECT status FROM job_orders WHERE customer_id = ?",
+    "SELECT status FROM job_orders WHERE customer_id = $1",
     [customerId]
   );
   const count = (status) => rows.filter((row) => normalizeOrderStatus(row.status) === status).length;
@@ -512,7 +514,7 @@ export async function getCustomerDashboard(customerId) {
               job_orders.payment_status, job_orders.total_price,
               job_orders.created_at, services.name AS service_name
        FROM job_orders LEFT JOIN services ON services.id = job_orders.service_id
-       WHERE job_orders.customer_id = ?
+       WHERE job_orders.customer_id = $1
        ORDER BY job_orders.created_at DESC, job_orders.id DESC LIMIT 5`,
       [customerId]
     )

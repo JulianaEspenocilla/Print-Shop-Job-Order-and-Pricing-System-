@@ -6,9 +6,9 @@ const get = (sql, params = []) => new Promise((resolve, reject) => {
   db.get(sql, params, (error, row) => error ? reject(error) : resolve(row));
 });
 const run = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 
@@ -54,7 +54,7 @@ export async function createPayment(req, res) {
   }
   const order = await get(
     `SELECT id, order_number, customer_id, total_price, payment_status
-     FROM job_orders WHERE id = ?`,
+     FROM job_orders WHERE id = $1`,
     [req.body.orderId]
   );
   if (!order) throw fail(404, "Job order was not found.");
@@ -64,13 +64,13 @@ export async function createPayment(req, res) {
   }
   const verifiedPayment = await get(
     `SELECT id FROM payments
-     WHERE job_order_id = ? AND provider = 'xendit-sandbox' AND status = 'Succeeded'
+     WHERE job_order_id = $1 AND provider = 'xendit-sandbox' AND status = 'Succeeded'
      ORDER BY id DESC LIMIT 1`,
     [order.id]
   );
   if (verifiedPayment) {
     await run(
-      "UPDATE job_orders SET payment_status = 'Paid', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      "UPDATE job_orders SET payment_status = 'Paid', updated_at = CURRENT_TIMESTAMP WHERE id = $1",
       [order.id]
     );
     throw fail(409, "This job order has already been paid.");
@@ -80,7 +80,7 @@ export async function createPayment(req, res) {
   const secret = sandboxConfiguration();
   const existingPayment = await get(
     `SELECT id, amount, reference_no, checkout_url, status FROM payments
-     WHERE job_order_id = ? AND provider = 'xendit-sandbox' AND status = 'Pending'
+     WHERE job_order_id = $1 AND provider = 'xendit-sandbox' AND status = 'Pending'
      ORDER BY id DESC LIMIT 1`,
     [order.id]
   );
@@ -99,7 +99,7 @@ export async function createPayment(req, res) {
   const externalId = `PS-${order.order_number}-${randomUUID()}`;
   const inserted = await run(
     `INSERT INTO payments (job_order_id, amount, provider, reference_no, status)
-     VALUES (?, ?, 'xendit-sandbox', ?, 'Pending')`,
+     VALUES ($1, $2, 'xendit-sandbox', $3, 'Pending') RETURNING id`,
     [order.id, order.total_price, externalId]
   );
   try {
@@ -122,12 +122,12 @@ export async function createPayment(req, res) {
     }
     await run(
       `UPDATE payments
-       SET checkout_url = ?, provider_invoice_id = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
+       SET checkout_url = $1, provider_invoice_id = $2, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $3`,
       [response.data.invoice_url, response.data.id || null, inserted.id]
     );
     await run(
-      "UPDATE job_orders SET payment_status = 'Pending', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      "UPDATE job_orders SET payment_status = 'Pending', updated_at = CURRENT_TIMESTAMP WHERE id = $1",
       [order.id]
     );
     return res.status(201).json({
@@ -148,11 +148,11 @@ export async function createPayment(req, res) {
         : (typeof cause.code === "string" ? cause.code : "UNKNOWN")
     });
     await run(
-      "UPDATE payments SET status = 'Failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      "UPDATE payments SET status = 'Failed', updated_at = CURRENT_TIMESTAMP WHERE id = $1",
       [inserted.id]
     );
     await run(
-      "UPDATE job_orders SET payment_status = 'Failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      "UPDATE job_orders SET payment_status = 'Failed', updated_at = CURRENT_TIMESTAMP WHERE id = $1",
       [order.id]
     );
     if (cause.status) throw cause;
@@ -184,7 +184,7 @@ export async function receiveXenditWebhook(req, res) {
   if (!mapped) return res.status(200).json({ received: true, ignored: true });
   const payment = await get(
     `SELECT id, job_order_id, amount, status, provider_invoice_id
-     FROM payments WHERE reference_no = ? AND provider = 'xendit-sandbox'`,
+     FROM payments WHERE reference_no = $1 AND provider = 'xendit-sandbox'`,
     [externalId]
   );
   if (!payment) return res.status(404).json({ error: "Matching test payment was not found." });
@@ -207,21 +207,21 @@ export async function receiveXenditWebhook(req, res) {
   if (payment.status === mapped) {
     if (mapped === "Succeeded") {
       await run(
-        "UPDATE job_orders SET payment_status = 'Paid', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        "UPDATE job_orders SET payment_status = 'Paid', updated_at = CURRENT_TIMESTAMP WHERE id = $1",
         [payment.job_order_id]
       );
     }
     return res.status(200).json({ received: true, duplicate: true });
   }
   const changed = await run(
-    `UPDATE payments SET status = ?, provider_event_id = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND status = 'Pending'`,
+    `UPDATE payments SET status = $1, provider_event_id = $2, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $3 AND status = 'Pending'`,
     [mapped, eventId, payment.id]
   );
-  if (changed.changes === 0) return res.status(200).json({ received: true, duplicate: true });
+  if (changed.rowCount === 0) return res.status(200).json({ received: true, duplicate: true });
   await run(
-    `UPDATE job_orders SET payment_status = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND payment_status != 'Paid'`,
+    `UPDATE job_orders SET payment_status = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND payment_status != 'Paid'`,
     [mapped === "Succeeded" ? "Paid" : mapped, payment.job_order_id]
   );
   return res.status(200).json({ received: true });

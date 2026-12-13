@@ -1,40 +1,40 @@
 export const schemaStatements = [
   `CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 2 AND 120),
-    email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    email TEXT NOT NULL UNIQUE,
     password TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('admin', 'staff', 'customer')),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE TABLE IF NOT EXISTS services (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     description TEXT NOT NULL DEFAULT '',
-    sizes_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(sizes_json)),
-    paper_types_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(paper_types_json)),
-    options_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(options_json)),
+    sizes_json TEXT NOT NULL DEFAULT '[]',
+    paper_types_json TEXT NOT NULL DEFAULT '[]',
+    options_json TEXT NOT NULL DEFAULT '[]',
     base_price REAL NOT NULL DEFAULT 0 CHECK(base_price >= 0),
     is_available INTEGER NOT NULL DEFAULT 1 CHECK(is_available IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE TABLE IF NOT EXISTS pricing_rules (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
     rule_key TEXT NOT NULL,
     label TEXT NOT NULL,
     amount REAL NOT NULL CHECK(amount >= 0),
     calculation TEXT NOT NULL DEFAULT 'flat' CHECK(calculation IN ('flat', 'per_page', 'per_copy', 'multiplier')),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(service_id, rule_key)
   )`,
   `CREATE TABLE IF NOT EXISTS job_orders (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     order_number TEXT UNIQUE,
     customer_id INTEGER NOT NULL REFERENCES users(id),
     assigned_staff_id INTEGER REFERENCES users(id),
@@ -59,33 +59,33 @@ export const schemaStatements = [
     claim_code TEXT UNIQUE,
     payment_status TEXT NOT NULL DEFAULT 'Unpaid'
       CHECK(payment_status IN ('Unpaid','Pending','Paid','Failed','Cancelled')),
-    cancelled_at TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    cancelled_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE TABLE IF NOT EXISTS order_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     job_order_id INTEGER NOT NULL REFERENCES job_orders(id) ON DELETE CASCADE,
     service_id INTEGER NOT NULL REFERENCES services(id),
     description TEXT NOT NULL,
-    specifications_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(specifications_json)),
+    specifications_json TEXT NOT NULL DEFAULT '{}',
     quantity INTEGER NOT NULL CHECK(quantity > 0),
     unit_price REAL NOT NULL CHECK(unit_price >= 0),
     line_total REAL NOT NULL CHECK(line_total >= 0),
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE TABLE IF NOT EXISTS uploaded_files (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     job_order_id INTEGER NOT NULL REFERENCES job_orders(id) ON DELETE CASCADE,
     storage_key TEXT NOT NULL UNIQUE,
     original_name TEXT NOT NULL,
     mime_type TEXT NOT NULL,
     size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
-    file_data BLOB,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    file_data BYTEA,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE TABLE IF NOT EXISTS payments (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     job_order_id INTEGER NOT NULL REFERENCES job_orders(id),
     amount REAL NOT NULL CHECK(amount >= 0),
     provider TEXT NOT NULL DEFAULT 'manual',
@@ -95,20 +95,20 @@ export const schemaStatements = [
     status TEXT NOT NULL DEFAULT 'Pending'
       CHECK(status IN ('Pending','Succeeded','Failed','Cancelled')),
     checkout_url TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE TABLE IF NOT EXISTS claim_codes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     job_order_id INTEGER NOT NULL UNIQUE REFERENCES job_orders(id) ON DELETE CASCADE,
     code_hash TEXT NOT NULL UNIQUE,
     qr_payload TEXT NOT NULL,
-    issued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    redeemed_at TEXT,
+    issued_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    redeemed_at TIMESTAMPTZ,
     redeemed_by INTEGER REFERENCES users(id)
   )`,
   `CREATE TABLE IF NOT EXISTS notifications (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     user_id INTEGER REFERENCES users(id),
     job_order_id INTEGER REFERENCES job_orders(id) ON DELETE SET NULL,
     channel TEXT NOT NULL CHECK(channel IN ('email','system')),
@@ -116,22 +116,22 @@ export const schemaStatements = [
     status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','sent','failed')),
     provider_reference TEXT,
     error_message TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    sent_at TEXT
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sent_at TIMESTAMPTZ
   )`,
   `CREATE TABLE IF NOT EXISTS order_status_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     job_order_id INTEGER NOT NULL REFERENCES job_orders(id) ON DELETE CASCADE,
     previous_status TEXT,
     new_status TEXT NOT NULL,
     changed_by INTEGER REFERENCES users(id),
     note TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE TABLE IF NOT EXISTS system_settings (
     setting_key TEXT PRIMARY KEY,
     setting_value TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`
 ];
 
@@ -148,8 +148,8 @@ export const indexStatements = [
 export const legacyColumns = {
   users: {
     is_active: "INTEGER NOT NULL DEFAULT 1",
-    created_at: "TEXT",
-    updated_at: "TEXT"
+    created_at: "TIMESTAMPTZ",
+    updated_at: "TIMESTAMPTZ"
   },
   job_orders: {
     order_number: "TEXT",
@@ -162,18 +162,18 @@ export const legacyColumns = {
     subtotal: "REAL NOT NULL DEFAULT 0",
     production_progress: "INTEGER NOT NULL DEFAULT 0",
     production_note: "TEXT NOT NULL DEFAULT ''",
-    cancelled_at: "TEXT",
-    created_at: "TEXT",
-    updated_at: "TEXT"
+    cancelled_at: "TIMESTAMPTZ",
+    created_at: "TIMESTAMPTZ",
+    updated_at: "TIMESTAMPTZ"
   },
   payments: {
     provider_event_id: "TEXT",
     checkout_url: "TEXT",
     provider_invoice_id: "TEXT",
-    created_at: "TEXT",
-    updated_at: "TEXT"
+    created_at: "TIMESTAMPTZ",
+    updated_at: "TIMESTAMPTZ"
   },
   uploaded_files: {
-    file_data: "BLOB"
+    file_data: "BYTEA"
   }
 };

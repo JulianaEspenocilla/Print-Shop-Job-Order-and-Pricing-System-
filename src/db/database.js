@@ -1,19 +1,37 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import sqlite3 from "sqlite3";
+import pg from "pg";
 
-const projectRoot = fileURLToPath(new URL("../../", import.meta.url));
-const defaultDatabasePath = path.join(projectRoot, "printshop.db");
-
-export function createDatabase(databasePath = process.env.DB_PATH || defaultDatabasePath) {
-  const db = new sqlite3.Database(databasePath);
-
-  db.run("PRAGMA foreign_keys = ON");
-  db.run("PRAGMA busy_timeout = 5000");
-
-  return db;
+const { Pool } = pg;
+if (!process.env.DATABASE_URL) {
+  throw new Error("DATABASE_URL is required to connect to PostgreSQL.");
 }
 
-const db = createDatabase();
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ...(process.env.PGSCHEMA ? { options: `-c search_path=${process.env.PGSCHEMA}` } : {}),
+  ...(process.env.NODE_ENV === "production" ? { ssl: { rejectUnauthorized: false } } : {})
+});
 
+// Small callback bridge for the existing application modules; SQL is passed
+// through untouched and must use PostgreSQL placeholders and syntax.
+const db = {
+  query: (sql, params = []) => pool.query(sql, params),
+  run(sql, params = [], callback) {
+    pool.query(sql, params).then((result) => callback?.(null, result))
+      .catch((error) => callback?.(error));
+  },
+  get(sql, params = [], callback) {
+    pool.query(sql, params).then(({ rows }) => callback?.(null, rows[0]))
+      .catch((error) => callback?.(error));
+  },
+  all(sql, params = [], callback) {
+    pool.query(sql, params).then(({ rows }) => callback?.(null, rows))
+      .catch((error) => callback?.(error));
+  },
+  close(callback) {
+    pool.end().then(() => callback?.(null)).catch((error) => callback?.(error));
+  },
+  pool
+};
+
+export function createDatabase() { return db; }
 export default db;

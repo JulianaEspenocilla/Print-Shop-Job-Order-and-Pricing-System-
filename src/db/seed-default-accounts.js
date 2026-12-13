@@ -13,9 +13,9 @@ const [{ default: db }, { default: initializeDatabase }] = await Promise.all([
 ]);
 
 const run = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 
@@ -32,7 +32,7 @@ function validatePassword(password, role) {
 
 async function ensureAccount({ name, email, role, password }) {
   validatePassword(password, role);
-  const existing = await get("SELECT id, name, email, role, is_active FROM users WHERE email = ? COLLATE NOCASE", [email]);
+  const existing = await get("SELECT id, name, email, role, is_active FROM users WHERE email = $1", [email]);
   if (existing) {
     if (existing.role !== role || existing.is_active !== 1) {
       throw new Error(`The configured ${role} email already belongs to an incompatible account; no existing account was changed.`);
@@ -43,12 +43,12 @@ async function ensureAccount({ name, email, role, password }) {
   const passwordHash = await bcrypt.hash(password, 12);
   await run(
     `INSERT INTO users (name, email, password, role, is_active)
-     VALUES (?, ?, ?, ?, 1)
-     ON CONFLICT(email) DO NOTHING`,
+     VALUES ($1, $2, $3, $4, 1)
+     ON CONFLICT(email) DO NOTHING RETURNING id`,
     [name, email, passwordHash, role]
   );
 
-  const account = await get("SELECT id, name, email, role, is_active FROM users WHERE email = ? COLLATE NOCASE", [email]);
+  const account = await get("SELECT id, name, email, role, is_active FROM users WHERE email = $1", [email]);
   if (!account || account.role !== role || account.is_active !== 1) {
     throw new Error(`Could not create the configured ${role} account; no existing account was overwritten.`);
   }

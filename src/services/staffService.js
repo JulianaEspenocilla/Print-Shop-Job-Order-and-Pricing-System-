@@ -1,9 +1,9 @@
 import db from "../db/database.js";
 
 const run = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 const get = (sql, params = []) => new Promise((resolve, reject) => {
@@ -29,8 +29,7 @@ const normalizeStatus = (status) =>
   ["Processing", "Printing", "Quality Checking"].includes(status) ? "In Progress" : status;
 
 async function legacyStatusStorage() {
-  const table = await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='job_orders'");
-  return Boolean(table?.sql && /CHECK\s*\(\s*status\s+IN/i.test(table.sql) && !/'In Progress'/i.test(table.sql));
+  return false;
 }
 
 export async function listAssignedOrders(staffId, query = {}) {
@@ -42,7 +41,7 @@ export async function listAssignedOrders(staffId, query = {}) {
   }
   const id = positiveId(staffId, "Staff ID");
   const count = await get(
-    "SELECT COUNT(*) AS total FROM job_orders WHERE assigned_staff_id = ?",
+    "SELECT COUNT(*) AS total FROM job_orders WHERE assigned_staff_id = $1",
     [id]
   );
   const orders = await all(
@@ -58,16 +57,16 @@ export async function listAssignedOrders(staffId, query = {}) {
      FROM job_orders
      JOIN users ON users.id = job_orders.customer_id
      LEFT JOIN services ON services.id = job_orders.service_id
-     WHERE job_orders.assigned_staff_id = ?
+     WHERE job_orders.assigned_staff_id = $1
      ORDER BY job_orders.updated_at DESC, job_orders.id DESC
-     LIMIT ? OFFSET ?`,
+     LIMIT $2 OFFSET $3`,
     [id, limit, (page - 1) * limit]
   );
   const orderIds = orders.map((order) => order.id);
   const attachments = orderIds.length
     ? await all(
       `SELECT id, job_order_id, original_name, mime_type, size_bytes
-       FROM uploaded_files WHERE job_order_id IN (${orderIds.map(() => "?").join(",")})
+       FROM uploaded_files WHERE job_order_id IN (${orderIds.map((_, index) => `$${index + 1}`).join(",")})
        ORDER BY id`,
       orderIds
     )
@@ -104,14 +103,14 @@ export async function getAssignedOrder(staffId, orderId) {
      FROM job_orders
      JOIN users ON users.id = job_orders.customer_id
      LEFT JOIN services ON services.id = job_orders.service_id
-     WHERE job_orders.id = ? AND job_orders.assigned_staff_id = ?`,
+     WHERE job_orders.id = $1 AND job_orders.assigned_staff_id = $2`,
     [order, staff]
   );
   if (!record) return null;
   record.status = normalizeStatus(record.status);
   record.attachments = await all(
     `SELECT id, original_name, mime_type, size_bytes
-     FROM uploaded_files WHERE job_order_id = ? ORDER BY id`,
+     FROM uploaded_files WHERE job_order_id = $1 ORDER BY id`,
     [order]
   );
   return record;
@@ -126,7 +125,7 @@ export async function updateAssignedProduction(staffId, orderId, input = {}) {
   }
   const current = await get(
     `SELECT id, status FROM job_orders
-     WHERE id = ? AND assigned_staff_id = ?`,
+     WHERE id = $1 AND assigned_staff_id = $2`,
     [order, staff]
   );
   if (!current) return null;
@@ -140,15 +139,15 @@ export async function updateAssignedProduction(staffId, orderId, input = {}) {
     : "In Progress";
   const result = await run(
     `UPDATE job_orders
-     SET status = ?,
+     SET status = $1,
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND assigned_staff_id = ?
+     WHERE id = $2 AND assigned_staff_id = $3
        AND status = 'Approved'`,
     [storedProgressStatus, order, staff]
   );
-  if (!result.changes) {
+  if (!result.rowCount) {
     const stillAssigned = await get(
-      "SELECT id FROM job_orders WHERE id = ? AND assigned_staff_id = ?",
+      "SELECT id FROM job_orders WHERE id = $1 AND assigned_staff_id = $2",
       [order, staff]
     );
     if (!stillAssigned) return null;
@@ -159,7 +158,7 @@ export async function updateAssignedProduction(staffId, orderId, input = {}) {
     await run(
       `INSERT INTO order_status_history
         (job_order_id, previous_status, new_status, changed_by, note)
-       VALUES (?, 'Approved', 'In Progress', ?, '')`,
+       VALUES ($1, 'Approved', 'In Progress', $2, '') RETURNING id`,
       [order, staff]
     );
   }
@@ -168,7 +167,7 @@ export async function updateAssignedProduction(staffId, orderId, input = {}) {
             CASE WHEN status IN ('Processing','Printing','Quality Checking')
               THEN 'In Progress' ELSE status END AS status,
             updated_at
-     FROM job_orders WHERE id = ? AND assigned_staff_id = ?`,
+     FROM job_orders WHERE id = $1 AND assigned_staff_id = $2`,
     [order, staff]
   );
 }
@@ -177,7 +176,7 @@ export async function markAssignedReadyForPickup(staffId, orderId) {
   const staff = positiveId(staffId, "Staff ID");
   const order = positiveId(orderId, "Order ID");
   const current = await get(
-    "SELECT id, status FROM job_orders WHERE id = ? AND assigned_staff_id = ?",
+    "SELECT id, status FROM job_orders WHERE id = $1 AND assigned_staff_id = $2",
     [order, staff]
   );
   if (!current) return null;
@@ -188,13 +187,13 @@ export async function markAssignedReadyForPickup(staffId, orderId) {
 
   const result = await run(
     `UPDATE job_orders SET status = 'Ready for Pickup', updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND assigned_staff_id = ?
+     WHERE id = $1 AND assigned_staff_id = $2
        AND status IN ('In Progress', 'Processing', 'Printing', 'Quality Checking')`,
     [order, staff]
   );
-  if (!result.changes) {
+  if (!result.rowCount) {
     const stillAssigned = await get(
-      "SELECT id FROM job_orders WHERE id = ? AND assigned_staff_id = ?",
+      "SELECT id FROM job_orders WHERE id = $1 AND assigned_staff_id = $2",
       [order, staff]
     );
     if (!stillAssigned) return null;
@@ -204,12 +203,12 @@ export async function markAssignedReadyForPickup(staffId, orderId) {
   await run(
     `INSERT INTO order_status_history
       (job_order_id, previous_status, new_status, changed_by, note)
-     VALUES (?, 'In Progress', 'Ready for Pickup', ?, '')`,
+     VALUES ($1, 'In Progress', 'Ready for Pickup', $2, '') RETURNING id`,
     [order, staff]
   );
   return get(
     `SELECT id, order_number, status, updated_at
-     FROM job_orders WHERE id = ? AND assigned_staff_id = ?`,
+     FROM job_orders WHERE id = $1 AND assigned_staff_id = $2`,
     [order, staff]
   );
 }
@@ -222,8 +221,8 @@ export async function getAssignedAttachment(staffId, orderId, attachmentId) {
     `SELECT uploaded_files.original_name, uploaded_files.mime_type, uploaded_files.file_data
      FROM uploaded_files
      JOIN job_orders ON job_orders.id = uploaded_files.job_order_id
-     WHERE job_orders.id = ? AND job_orders.assigned_staff_id = ?
-       AND uploaded_files.id = ?`,
+     WHERE job_orders.id = $1 AND job_orders.assigned_staff_id = $2
+       AND uploaded_files.id = $3`,
     [order, staff, attachment]
   );
 }

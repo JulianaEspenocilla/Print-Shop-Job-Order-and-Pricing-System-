@@ -18,7 +18,7 @@ export function authenticate(req, res, next) {
       return res.status(401).json({ error: "Invalid or expired access token." });
     }
     db.get(
-      "SELECT role, is_active FROM users WHERE id = ?",
+      "SELECT role, is_active FROM users WHERE id = $1",
       [userId],
       (error, user) => {
         if (error) return next(error);

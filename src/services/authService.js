@@ -43,9 +43,9 @@ export function validateLogin(input = {}) {
 }
 
 const run = (db, sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 
@@ -68,12 +68,13 @@ export async function registerCustomer(db, input) {
     const inserted = await run(
       db,
       `INSERT INTO users (name, email, password, role)
-       VALUES (?, ?, ?, 'customer')`,
+       VALUES ($1, $2, $3, 'customer') RETURNING id`,
       [name, email, passwordHash]
     );
     return { id: inserted.id, name, email, role: "customer" };
   } catch (cause) {
-    if (cause.code === "SQLITE_CONSTRAINT" && /users\.email/i.test(cause.message)) {
+    if (cause.code === "23505" ||
+        (cause.code === "SQLITE_CONSTRAINT" && /users\.email/i.test(cause.message))) {
       const error = new Error("An account with this email already exists.");
       error.status = 409;
       throw error;
@@ -99,7 +100,7 @@ export async function authenticateUser(db, input, jwtSecret = process.env.JWT_SE
   const { email, password } = result.value;
   const user = await get(
     db,
-    "SELECT id, name, email, password, role, is_active FROM users WHERE email = ? COLLATE NOCASE",
+    "SELECT id, name, email, password, role, is_active FROM users WHERE email = $1",
     [email]
   );
   const passwordMatches = user ? await bcrypt.compare(password, user.password) : false;

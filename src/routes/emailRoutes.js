@@ -6,7 +6,7 @@ import db from "../db/database.js";
 const router = express.Router();
 
 router.post("/test", authenticate, allowRoles("admin"), (req, res, next) => {
-  db.get("SELECT email FROM users WHERE id = ?", [req.auth.userId], async (error, user) => {
+  db.get("SELECT email FROM users WHERE id = $1", [req.auth.userId], async (error, user) => {
     if (error) return next(error);
     if (!user) return res.status(404).json({ error: "Admin account was not found." });
     try {

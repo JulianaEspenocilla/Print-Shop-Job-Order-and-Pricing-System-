@@ -1,9 +1,9 @@
 import db from "../db/database.js";
 
 const run = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 const get = (sql, params = []) => new Promise((resolve, reject) => {
@@ -82,7 +82,7 @@ export function validateService(input = {}) {
 
 export async function listServices({ includeUnavailable = false } = {}) {
   const rows = await all(
-    `SELECT * FROM services ${includeUnavailable ? "" : "WHERE is_available = 1"} ORDER BY name COLLATE NOCASE`
+    `SELECT * FROM services ${includeUnavailable ? "" : "WHERE is_available = 1"} ORDER BY name`
   );
   return rows.map(serializeService);
 }
@@ -90,7 +90,7 @@ export async function listServices({ includeUnavailable = false } = {}) {
 export async function getService(id, { includeUnavailable = false } = {}) {
   id = numericId(id, "Service ID");
   const row = await get(
-    `SELECT * FROM services WHERE id = ? ${includeUnavailable ? "" : "AND is_available = 1"}`,
+    `SELECT * FROM services WHERE id = $1 ${includeUnavailable ? "" : "AND is_available = 1"}`,
     [id]
   );
   return row ? serializeService(row) : null;
@@ -102,14 +102,15 @@ export async function createService(input) {
     const result = await run(
       `INSERT INTO services
        (name, description, sizes_json, paper_types_json, options_json, base_price, is_available)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
       [service.name, service.description, JSON.stringify(service.sizes),
         JSON.stringify(service.paperTypes), JSON.stringify(service.options),
         service.basePrice, Number(service.isAvailable)]
     );
     return getService(result.id, { includeUnavailable: true });
   } catch (cause) {
-    if (cause.code === "SQLITE_CONSTRAINT" && /services\.name/i.test(cause.message)) {
+    if (cause.code === "23505" ||
+        (cause.code === "SQLITE_CONSTRAINT" && /services\.name/i.test(cause.message))) {
       const error = new Error("A service with this name already exists.");
       error.status = 409;
       throw error;
@@ -121,20 +122,21 @@ export async function createService(input) {
 export async function updateService(id, input) {
   id = numericId(id, "Service ID");
   const service = validateService(input);
-  const current = await get("SELECT id FROM services WHERE id = ?", [id]);
+  const current = await get("SELECT id FROM services WHERE id = $1", [id]);
   if (!current) return null;
   try {
     await run(
-      `UPDATE services SET name = ?, description = ?, sizes_json = ?,
-       paper_types_json = ?, options_json = ?, base_price = ?, is_available = ?,
-       updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      `UPDATE services SET name = $1, description = $2, sizes_json = $3,
+       paper_types_json = $4, options_json = $5, base_price = $6, is_available = $7,
+       updated_at = CURRENT_TIMESTAMP WHERE id = $8`,
       [service.name, service.description, JSON.stringify(service.sizes),
         JSON.stringify(service.paperTypes), JSON.stringify(service.options),
         service.basePrice, Number(service.isAvailable), id]
     );
     return getService(id, { includeUnavailable: true });
   } catch (cause) {
-    if (cause.code === "SQLITE_CONSTRAINT" && /services\.name/i.test(cause.message)) {
+    if (cause.code === "23505" ||
+        (cause.code === "SQLITE_CONSTRAINT" && /services\.name/i.test(cause.message))) {
       const error = new Error("A service with this name already exists.");
       error.status = 409;
       throw error;
@@ -152,11 +154,11 @@ export async function archiveService(id) {
 
     const result =
         await run(
-            "DELETE FROM services WHERE id = ?",
+            "DELETE FROM services WHERE id = $1",
             [id]
         );
 
-    return result.changes > 0;
+    return result.rowCount > 0;
 
 }
 
@@ -192,7 +194,7 @@ export function validatePricingRule(input = {}) {
 
 export async function createPricingRule(input) {
   const rule = validatePricingRule(input);
-  const service = await get("SELECT id FROM services WHERE id = ?", [rule.serviceId]);
+  const service = await get("SELECT id FROM services WHERE id = $1", [rule.serviceId]);
   if (!service) {
     const error = new Error("The selected service does not exist.");
     error.status = 404;
@@ -201,18 +203,18 @@ export async function createPricingRule(input) {
   try {
     const result = await run(
       `INSERT INTO pricing_rules (service_id, rule_key, label, amount, calculation, is_active)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [rule.serviceId, rule.ruleKey, rule.label, rule.amount, rule.calculation, Number(rule.isActive)]
     );
     const row = await get(
       `SELECT pricing_rules.*, services.name AS service_name
        FROM pricing_rules JOIN services ON services.id = pricing_rules.service_id
-       WHERE pricing_rules.id = ?`,
+       WHERE pricing_rules.id = $1`,
       [result.id]
     );
     return serializePricingRule(row);
   } catch (cause) {
-    if (cause.code === "SQLITE_CONSTRAINT") {
+    if (cause.code === "23505" || cause.code === "SQLITE_CONSTRAINT") {
       const error = new Error("A pricing rule with this key already exists for that service.");
       error.status = 409;
       throw error;
@@ -224,7 +226,7 @@ export async function createPricingRule(input) {
 export async function updatePricingRule(id, input) {
   id = numericId(id, "Pricing rule ID");
   const rule = validatePricingRule(input);
-  const service = await get("SELECT id FROM services WHERE id = ?", [rule.serviceId]);
+  const service = await get("SELECT id FROM services WHERE id = $1", [rule.serviceId]);
   if (!service) {
     const error = new Error("The selected service does not exist.");
     error.status = 404;
@@ -232,21 +234,21 @@ export async function updatePricingRule(id, input) {
   }
   try {
     const result = await run(
-      `UPDATE pricing_rules SET service_id = ?, rule_key = ?, label = ?, amount = ?,
-       calculation = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      `UPDATE pricing_rules SET service_id = $1, rule_key = $2, label = $3, amount = $4,
+       calculation = $5, is_active = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7`,
       [rule.serviceId, rule.ruleKey, rule.label, rule.amount,
         rule.calculation, Number(rule.isActive), id]
     );
-    if (!result.changes) return null;
+    if (!result.rowCount) return null;
     const row = await get(
       `SELECT pricing_rules.*, services.name AS service_name
        FROM pricing_rules JOIN services ON services.id = pricing_rules.service_id
-       WHERE pricing_rules.id = ?`,
+       WHERE pricing_rules.id = $1`,
       [id]
     );
     return serializePricingRule(row);
   } catch (cause) {
-    if (cause.code === "SQLITE_CONSTRAINT") {
+    if (cause.code === "23505" || cause.code === "SQLITE_CONSTRAINT") {
       const error = new Error("A pricing rule with this key already exists for that service.");
       error.status = 409;
       throw error;
@@ -257,8 +259,8 @@ export async function updatePricingRule(id, input) {
 
 export async function deletePricingRule(id) {
   id = numericId(id, "Pricing rule ID");
-  const result = await run("DELETE FROM pricing_rules WHERE id = ?", [id]);
-  return result.changes > 0;
+  const result = await run("DELETE FROM pricing_rules WHERE id = $1", [id]);
+  return result.rowCount > 0;
 }
 
 export async function getAdminDashboard() {

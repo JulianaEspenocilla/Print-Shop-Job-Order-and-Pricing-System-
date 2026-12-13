@@ -3,10 +3,15 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import db from "./database.js";
-import initializeDatabase from "./init-db.js";
+import { existsSync } from "node:fs";
 
 const projectRoot = fileURLToPath(new URL("../../", import.meta.url));
+const envFile = path.join(projectRoot, ".env");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+const [{ default: db }, { default: initializeDatabase }] = await Promise.all([
+  import("./database.js"),
+  import("./init-db.js")
+]);
 const namePool = [
   "Alex", "Bailey", "Casey", "Devon", "Emery", "Frankie", "Gray", "Harper",
   "Indigo", "Jamie", "Kai", "Logan", "Morgan", "Noel", "Oakley", "Parker",
@@ -32,9 +37,9 @@ const statusCycle = [
 ];
 
 const run = (connection, sql, params = []) => new Promise((resolve, reject) => {
-  connection.run(sql, params, function onRun(error) {
+  connection.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 const get = (connection, sql, params = []) => new Promise((resolve, reject) => {
@@ -72,13 +77,13 @@ async function ensureDemoUser(connection, role, index, passwordHash) {
   await run(
     connection,
     `INSERT INTO users (name, email, password, role, is_active)
-     VALUES (?, ?, ?, ?, 1)
+     VALUES ($1, $2, $3, $4, 1)
      ON CONFLICT(email) DO UPDATE SET
        name = excluded.name, password = excluded.password,
-       role = excluded.role, is_active = 1, updated_at = CURRENT_TIMESTAMP`,
+       role = excluded.role, is_active = 1, updated_at = CURRENT_TIMESTAMP RETURNING id`,
     [name, email, passwordHash, role]
   );
-  return get(connection, "SELECT id, name, email FROM users WHERE email = ?", [email]);
+  return get(connection, "SELECT id, name, email FROM users WHERE email = $1", [email]);
 }
 
 async function ensureDemoService(connection, name, index) {
@@ -91,23 +96,23 @@ async function ensureDemoService(connection, name, index) {
     connection,
     `INSERT INTO services
       (name, description, sizes_json, paper_types_json, options_json, base_price, is_available)
-     VALUES (?, ?, ?, ?, ?, ?, 1)
+     VALUES ($1, $2, $3, $4, $5, $6, 1)
      ON CONFLICT(name) DO UPDATE SET
        description = excluded.description, sizes_json = excluded.sizes_json,
        paper_types_json = excluded.paper_types_json, options_json = excluded.options_json,
        base_price = excluded.base_price, is_available = 1,
-       updated_at = CURRENT_TIMESTAMP`,
+       updated_at = CURRENT_TIMESTAMP RETURNING id`,
     [name, description, JSON.stringify(sizes), JSON.stringify(papers), JSON.stringify(options), sampleBase]
   );
-  const service = await get(connection, "SELECT id FROM services WHERE name = ?", [name]);
+  const service = await get(connection, "SELECT id FROM services WHERE name = $1", [name]);
   await run(
     connection,
     `INSERT INTO pricing_rules
        (service_id, rule_key, label, amount, calculation, is_active)
-     VALUES (?, 'color', 'Color printing add-on (sample)', ?, 'per_page', 1)
+     VALUES ($1, 'color', 'Color printing add-on (sample)', $2, 'per_page', 1)
      ON CONFLICT(service_id, rule_key) DO UPDATE SET
        label = excluded.label, amount = excluded.amount,
-       calculation = excluded.calculation, is_active = 1`,
+       calculation = excluded.calculation, is_active = 1 RETURNING id`,
     [service.id, Number((sampleBase * 0.75).toFixed(2))]
   );
   return { ...service, name, basePrice: sampleBase };
@@ -115,7 +120,7 @@ async function ensureDemoService(connection, name, index) {
 
 export async function seedDatabase(connection = db, {
   demoPassword = process.env.SEED_DEMO_PASSWORD || "Demo-Only-Print-2026!",
-  uploadDirectory = path.join(projectRoot, "uploads")
+  uploadDirectory = process.env.SEED_UPLOAD_DIR || path.join(projectRoot, "uploads")
 } = {}) {
   if (process.env.NODE_ENV === "production" && !process.env.SEED_DEMO_PASSWORD) {
     throw new Error("Set SEED_DEMO_PASSWORD before running the demo seed in production.");
@@ -168,7 +173,7 @@ export async function seedDatabase(connection = db, {
          paper_size, paper_type, color_mode, print_sides, pages, copies,
          binding_type, special_instructions, preferred_pickup_date, subtotal,
          total_price, status, claim_code, payment_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
        ON CONFLICT(order_number) DO UPDATE SET
          customer_id = excluded.customer_id,
          assigned_staff_id = excluded.assigned_staff_id,
@@ -180,19 +185,19 @@ export async function seedDatabase(connection = db, {
         preferred_pickup_date = excluded.preferred_pickup_date,
          subtotal = excluded.subtotal, total_price = excluded.total_price,
          status = excluded.status, claim_code = excluded.claim_code,
-        payment_status = excluded.payment_status, updated_at = CURRENT_TIMESTAMP`,
+        payment_status = excluded.payment_status, updated_at = CURRENT_TIMESTAMP RETURNING id`,
       [orderNumber, customer.id, staff.id, service.id, `seed-${String(index).padStart(2, "0")}.pdf`,
         "A4", "Standard", index % 2 ? "BlackWhite" : "Color",
         index % 2 ? "single" : "double", pages, copies, "None",
         `Fictional presentation order ${index}.`, null, total, total, status, claimCode, orderPaymentStatus]
     );
-    const order = await get(connection, "SELECT id FROM job_orders WHERE order_number = ?", [orderNumber]);
+    const order = await get(connection, "SELECT id FROM job_orders WHERE order_number = $1", [orderNumber]);
 
     await run(
       connection,
       `INSERT INTO order_items
         (job_order_id, service_id, description, specifications_json, quantity, unit_price, line_total)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
       [order.id, service.id, `Seed demo item: ${orderNumber}`,
         JSON.stringify({ size: "A4", paper: "Standard", color: index % 2 ? "BlackWhite" : "Color" }),
         copies, Number((total / copies).toFixed(2)), total]
@@ -203,10 +208,10 @@ export async function seedDatabase(connection = db, {
     await run(
       connection,
       `INSERT INTO payments (job_order_id, amount, provider, reference_no, status)
-       VALUES (?, ?, 'demo', ?, ?)
+       VALUES ($1, $2, 'demo', $3, $4)
        ON CONFLICT(reference_no) DO UPDATE SET
          job_order_id = excluded.job_order_id, amount = excluded.amount,
-         status = excluded.status, updated_at = CURRENT_TIMESTAMP`,
+         status = excluded.status, updated_at = CURRENT_TIMESTAMP RETURNING id`,
       [order.id, total, reference, paymentStatus]
     );
 
@@ -216,8 +221,8 @@ export async function seedDatabase(connection = db, {
       await run(
         connection,
         `INSERT INTO claim_codes (job_order_id, code_hash, qr_payload)
-         VALUES (?, ?, ?)
-         ON CONFLICT(job_order_id) DO UPDATE SET code_hash = excluded.code_hash, qr_payload = excluded.qr_payload`,
+         VALUES ($1, $2, $3)
+         ON CONFLICT(job_order_id) DO UPDATE SET code_hash = excluded.code_hash, qr_payload = excluded.qr_payload RETURNING id`,
         [order.id, codeHash, qrPayload]
       );
     }
@@ -229,10 +234,10 @@ export async function seedDatabase(connection = db, {
       await run(
         connection,
         `INSERT INTO uploaded_files (job_order_id, storage_key, original_name, mime_type, size_bytes)
-         VALUES (?, ?, ?, 'application/pdf', ?)
+         VALUES ($1, $2, $3, 'application/pdf', $4)
          ON CONFLICT(storage_key) DO UPDATE SET
            job_order_id = excluded.job_order_id, original_name = excluded.original_name,
-           size_bytes = excluded.size_bytes`,
+           size_bytes = excluded.size_bytes RETURNING id`,
         [order.id, storageKey, `sample-design-${String(index).padStart(2, "0")}.pdf`,
           (await fs.stat(filePath)).size]
       );
@@ -242,13 +247,13 @@ export async function seedDatabase(connection = db, {
       connection,
       `INSERT INTO order_status_history
         (job_order_id, previous_status, new_status, changed_by, note)
-       VALUES (?, NULL, ?, ?, ?)`,
+       VALUES ($1, NULL, $2, $3, $4) RETURNING id`,
       [order.id, status, usersByRole.admin[0].id, `Seed demo history: initial ${status} state`]
     );
     await run(
       connection,
       `INSERT INTO notifications (user_id, job_order_id, channel, event_type, status)
-       VALUES (?, ?, 'system', ?, 'sent')`,
+       VALUES ($1, $2, 'system', $3, 'sent') RETURNING id`,
       [customer.id, order.id, `demo:order-${String(index).padStart(2, "0")}`]
     );
   }
@@ -263,7 +268,7 @@ export async function seedDatabase(connection = db, {
   for (const [key, value] of settings) {
     await run(
       connection,
-      `INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?)
+      `INSERT INTO system_settings (setting_key, setting_value) VALUES ($1, $2)
        ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value,
        updated_at = CURRENT_TIMESTAMP`,
       [key, value]

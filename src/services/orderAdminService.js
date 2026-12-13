@@ -16,9 +16,9 @@ const transitions = {
 };
 
 const run = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function onRun(error) {
+  db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
-    else resolve({ id: this.lastID, changes: this.changes });
+    else resolve({ id: result.rows?.[0]?.id, rowCount: result.rowCount });
   });
 });
 const get = (sql, params = []) => new Promise((resolve, reject) => {
@@ -44,8 +44,7 @@ const normalizeStatus = (status) =>
   ["Processing", "Printing", "Quality Checking"].includes(status) ? "In Progress" : status;
 
 async function legacyStatusStorage() {
-  const table = await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='job_orders'");
-  return Boolean(table?.sql && /CHECK\s*\(\s*status\s+IN/i.test(table.sql) && !/'In Progress'/i.test(table.sql));
+  return false;
 }
 
 export async function listAdminOrders(query = {}) {
@@ -60,11 +59,12 @@ export async function listAdminOrders(query = {}) {
   if (query.status) {
     if (!ORDER_STATUSES.includes(query.status)) throw fail(400, "Choose a valid order status filter.");
     clauses.push(`(CASE WHEN job_orders.status IN ('Processing','Printing','Quality Checking')
-      THEN 'In Progress' ELSE job_orders.status END) = ?`);
+      THEN 'In Progress' ELSE job_orders.status END) = $${params.length + 1}`);
     params.push(query.status);
   }
   if (typeof query.search === "string" && query.search.trim()) {
-    clauses.push("(job_orders.order_number LIKE ? OR users.name LIKE ? OR users.email LIKE ?)");
+    const p = params.length + 1;
+    clauses.push(`(job_orders.order_number LIKE $${p} OR users.name LIKE $${p + 1} OR users.email LIKE $${p + 2})`);
     const search = `%${query.search.trim().slice(0, 100)}%`;
     params.push(search, search, search);
   }
@@ -95,14 +95,14 @@ export async function listAdminOrders(query = {}) {
      LEFT JOIN users AS staff ON staff.id = job_orders.assigned_staff_id AND staff.role = 'staff'
      ${where}
      ORDER BY job_orders.created_at DESC, job_orders.id DESC
-     LIMIT ? OFFSET ?`,
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, limit, (page - 1) * limit]
   );
   const orderIds = orders.map((order) => order.id);
   const attachments = orderIds.length
     ? await all(
       `SELECT id, job_order_id, original_name, mime_type, size_bytes
-       FROM uploaded_files WHERE job_order_id IN (${orderIds.map(() => "?").join(",")})
+       FROM uploaded_files WHERE job_order_id IN (${orderIds.map((_, index) => `$${index + 1}`).join(",")})
        ORDER BY id`,
       orderIds
     )
@@ -134,29 +134,29 @@ export async function assignOrderToStaff(orderId, staffId) {
   if (staffId !== null) {
     staff = validId(staffId, "Staff ID");
     const account = await get(
-      "SELECT id FROM users WHERE id = ? AND role = 'staff' AND is_active = 1",
+      "SELECT id FROM users WHERE id = $1 AND role = 'staff' AND is_active = 1",
       [staff]
     );
     if (!account) throw fail(400, "Choose an active Staff account.");
   }
-  const current = await get("SELECT id, status FROM job_orders WHERE id = ?", [order]);
+  const current = await get("SELECT id, status FROM job_orders WHERE id = $1", [order]);
   if (!current) return null;
   const status = normalizeStatus(current.status);
   if (!["Approved", "In Progress"].includes(status)) {
     throw fail(409, "Orders can be assigned only after Admin approval and before completion.");
   }
   const result = await run(
-    `UPDATE job_orders SET assigned_staff_id = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND status IN ('Approved', 'In Progress', 'Processing', 'Printing', 'Quality Checking')`,
+    `UPDATE job_orders SET assigned_staff_id = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND status IN ('Approved', 'In Progress', 'Processing', 'Printing', 'Quality Checking')`,
     [staff, order]
   );
-  if (!result.changes) throw fail(409, "The order changed before assignment; refresh and try again.");
+  if (!result.rowCount) throw fail(409, "The order changed before assignment; refresh and try again.");
   return get(
     `SELECT job_orders.id, job_orders.assigned_staff_id, job_orders.status,
             users.name AS assigned_staff_name
      FROM job_orders
      LEFT JOIN users ON users.id = job_orders.assigned_staff_id
-     WHERE job_orders.id = ?`,
+     WHERE job_orders.id = $1`,
     [order]
   );
 }
@@ -168,7 +168,7 @@ export async function getAdminOrderAttachment(orderId, attachmentId) {
     `SELECT uploaded_files.original_name, uploaded_files.mime_type, uploaded_files.file_data
      FROM uploaded_files
      JOIN job_orders ON job_orders.id = uploaded_files.job_order_id
-     WHERE job_orders.id = ? AND uploaded_files.id = ?`,
+     WHERE job_orders.id = $1 AND uploaded_files.id = $2`,
     [order, attachment]
   );
 }
@@ -182,7 +182,7 @@ export async function changeOrderStatus(orderId, nextStatus, actorId, note = "")
   if (typeof note !== "string" || note.length > 500) {
     throw fail(400, "Status note must be 500 characters or fewer.");
   }
-  const current = await get("SELECT id, status FROM job_orders WHERE id = ?", [id]);
+  const current = await get("SELECT id, status FROM job_orders WHERE id = $1", [id]);
   if (!current) return null;
   const currentStatus = normalizeStatus(current.status);
   if (!transitions[currentStatus]?.includes(nextStatus)) {
@@ -194,25 +194,25 @@ export async function changeOrderStatus(orderId, nextStatus, actorId, note = "")
     : nextStatus;
   const statusUpdate = await run(
     `UPDATE job_orders
-     SET status = ?,
-         cancelled_at = CASE WHEN ? = 'Cancelled' THEN CURRENT_TIMESTAMP ELSE cancelled_at END,
+     SET status = $1,
+         cancelled_at = CASE WHEN $2 = 'Cancelled' THEN CURRENT_TIMESTAMP ELSE cancelled_at END,
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND status = ?`,
+     WHERE id = $3 AND status = $4`,
     [storedStatus, nextStatus, id, current.status]
   );
-  if (!statusUpdate.changes) {
+  if (!statusUpdate.rowCount) {
     throw fail(409, "The order changed before the status update; refresh and try again.");
   }
   await run(
     `INSERT INTO order_status_history (job_order_id, previous_status, new_status, changed_by, note)
-     VALUES (?, ?, ?, ?, ?)`,
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
     [id, currentStatus, nextStatus, actor, note.trim()]
   );
   if (nextStatus === "Completed") {
     await notifyCompletedOrder(id);
   }
   const order = await get(
-    "SELECT id, order_number, status, payment_status, claim_code, cancelled_at FROM job_orders WHERE id = ?",
+    "SELECT id, order_number, status, payment_status, claim_code, cancelled_at FROM job_orders WHERE id = $1",
     [id]
   );
   return { ...order, status: normalizeStatus(order.status) };
@@ -224,20 +224,20 @@ async function notifyCompletedOrder(orderId) {
       `SELECT job_orders.id, job_orders.order_number, job_orders.claim_code,
               job_orders.customer_id, users.email
        FROM job_orders JOIN users ON users.id = job_orders.customer_id
-       WHERE job_orders.id = ?`,
+       WHERE job_orders.id = $1`,
       [orderId]
     );
     if (!order) throw new Error("The completed order or customer account was not found.");
 
     const claimRecord = await get(
-      "SELECT id FROM claim_codes WHERE job_order_id = ?",
+      "SELECT id FROM claim_codes WHERE job_order_id = $1",
       [orderId]
     );
     let claimCode = order.claim_code;
 
     if (claimCode) {
       const existingClaim = await get(
-        "SELECT code_hash FROM claim_codes WHERE job_order_id = ?",
+        "SELECT code_hash FROM claim_codes WHERE job_order_id = $1",
         [orderId]
       );
       const claimHash = createHash("sha256").update(claimCode).digest("hex");
@@ -245,7 +245,7 @@ async function notifyCompletedOrder(orderId) {
         const qrPayload = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(claimCode)}`;
         await run(
           `INSERT INTO claim_codes (job_order_id, code_hash, qr_payload)
-           VALUES (?, ?, ?)`,
+           VALUES ($1, $2, $3) RETURNING id`,
           [orderId, claimHash, qrPayload]
         );
       } else if (existingClaim.code_hash !== claimHash) {
@@ -259,43 +259,43 @@ async function notifyCompletedOrder(orderId) {
       const qrPayload = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(claimCode)}`;
       await run(
         `INSERT INTO claim_codes (job_order_id, code_hash, qr_payload)
-         VALUES (?, ?, ?)`,
+         VALUES ($1, $2, $3) RETURNING id`,
         [orderId, claimHash, qrPayload]
       );
       const savedCode = await run(
-        `UPDATE job_orders SET claim_code = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND (claim_code IS NULL OR claim_code = '')`,
+        `UPDATE job_orders SET claim_code = $1, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2 AND (claim_code IS NULL OR claim_code = '')`,
         [claimCode, orderId]
       );
-      if (!savedCode.changes) {
+      if (!savedCode.rowCount) {
         throw new Error("The claim code could not be saved; completion notification was not sent.");
       }
     }
 
     const eventType = `order-completed:${orderId}`;
     const existingNotification = await get(
-      "SELECT id FROM notifications WHERE job_order_id = ? AND event_type = ?",
+      "SELECT id FROM notifications WHERE job_order_id = $1 AND event_type = $2",
       [orderId, eventType]
     );
     if (existingNotification) return;
 
     await run(
       `INSERT INTO notifications (user_id, job_order_id, channel, event_type, status)
-       VALUES (?, ?, 'email', ?, 'queued')`,
+       VALUES ($1, $2, 'email', $3, 'queued') RETURNING id`,
       [order.customer_id, orderId, eventType]
     );
     try {
       const delivery = await sendCompletedEmail(order.email, order.order_number, claimCode);
       await run(
         `UPDATE notifications SET status = 'sent', sent_at = CURRENT_TIMESTAMP,
-          provider_reference = ?, error_message = NULL
-         WHERE job_order_id = ? AND event_type = ? AND status = 'queued'`,
+          provider_reference = $1, error_message = NULL
+         WHERE job_order_id = $2 AND event_type = $3 AND status = 'queued'`,
         [delivery?.id || null, orderId, eventType]
       );
     } catch (error) {
       await run(
-        `UPDATE notifications SET status = 'failed', error_message = ?
-         WHERE job_order_id = ? AND event_type = ? AND status = 'queued'`,
+        `UPDATE notifications SET status = 'failed', error_message = $1
+         WHERE job_order_id = $2 AND event_type = $3 AND status = 'queued'`,
         [String(error.message || "Email delivery failed").slice(0, 500), orderId, eventType]
       );
       console.error(`Failed to send completion email for order ${order.order_number}:`, error.message);

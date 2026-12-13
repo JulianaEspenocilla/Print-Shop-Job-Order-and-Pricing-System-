@@ -23,7 +23,7 @@ router.post("/staff", authenticate, allowRoles("admin"), postStaffUser);
 router.patch("/staff/:id/status", authenticate, allowRoles("admin"), setStaffUserStatus);
 router.get("/me", authenticate, (req, res, next) => {
   db.get(
-    "SELECT id, name, email, role FROM users WHERE id = ? AND is_active = 1",
+    "SELECT id, name, email, role FROM users WHERE id = $1 AND is_active = 1",
     [req.auth.userId],
     (error, user) => {
       if (error) return next(error);
