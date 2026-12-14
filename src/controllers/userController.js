@@ -67,26 +67,3 @@ export const patchAdminName = async (req, res) => {
     return res.status(error.status || 500).json({ error: error.message });
   }
 };
-export const updateAdminName = async (req, res) => {
-  try {
-    const targetUser = await getManagedUser(req.params.id);
-    if (!targetUser) {
-      return res.status(404).json({ error: "User account was not found." });
-    }
-
-    if (targetUser.role !== "admin") {
-      return res.status(403).json({ error: "Only admin accounts can be updated here." });
-    }
-
-    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
-    if (!name) {
-      return res.status(400).json({ error: "Name is required." });
-    }
-
-    // Palitan ito ng aktwal na service/query function na mag-a-update ng name sa users table
-    const updatedUser = await updateManagedUserName(req.params.id, { name });
-    return res.status(200).json({ user: updatedUser });
-  } catch (error) {
-    return res.status(error.statusCode || 500).json({ error: error.message });
-  }
-};
