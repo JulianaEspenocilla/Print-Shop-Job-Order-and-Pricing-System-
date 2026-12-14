@@ -66,7 +66,7 @@ export async function createPayment(req, res) {
   }
   const verifiedPayment = await get(
     `SELECT id FROM payments
-     WHERE job_order_id = $1 AND provider = 'xendit-sandbox' AND status = 'Succeeded'
+     WHERE job_order_id = $1 AND provider = 'xendit-sandbox' AND status = 'Paid'
      ORDER BY id DESC LIMIT 1`,
     [order.id]
   );
