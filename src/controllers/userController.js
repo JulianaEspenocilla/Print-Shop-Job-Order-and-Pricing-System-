@@ -7,7 +7,8 @@ import {
   listManagedUsers,
   listManagedStaff,
   setCustomerActive,
-  setStaffActive
+  setStaffActive,
+  updateAdminName
 } from "../services/adminUserService.js";
 
 export const registerUser = async (req, res) => {
@@ -54,6 +55,17 @@ export const setStaffUserStatus = async (req, res) => {
   const user = await setStaffActive(req.params.id, req.body);
   if (!user) return res.status(404).json({ error: "Staff account was not found." });
   return res.status(200).json({ user });
+};
+export const patchAdminName = async (req, res) => {
+  try {
+    const user = await updateAdminName(req.params.id, req.body);
+    if (!user) {
+      return res.status(404).json({ error: "Admin account was not found." });
+    }
+    return res.status(200).json({ message: "Admin name updated successfully.", user });
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message });
+  }
 };
 export const updateAdminName = async (req, res) => {
   try {
