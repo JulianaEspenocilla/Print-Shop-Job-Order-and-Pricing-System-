@@ -77,7 +77,15 @@
       message.textContent = text;
       message.className = `my-3 text-sm ${isError ? "text-red-700" : "text-emerald-700"}`;
     }
-
+    function formatDateCell(raw) {
+  if (!raw) return "-";
+  const clean =
+    typeof raw === "string"
+      ? raw.trim().replace(" ", "T").replace(/([+-]\d{2}(?::?\d{2})?|Z)Z$/i, "$1")
+      : raw;
+  const d = new Date(clean);
+  return Number.isNaN(d.getTime()) ? "-" : d.toLocaleDateString();
+}
     async function loadCustomers() {
       showMessage("");
       try {
@@ -119,8 +127,9 @@
         customer.name,
         customer.email,
         customer.isActive ? "Active" : "Inactive",
-        customer.created_at ? new Date(`${customer.created_at}Z`).toLocaleDateString() : "—"
+       formatDateCell(customer.created_at ?? customer.createdAt ?? customer.date_registered),
       ];
+      
       for (const value of values) {
         const cell = document.createElement("td");
         cell.className = "p-3";
