@@ -1,6 +1,14 @@
 import axios from "axios";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import db from "../db/database.js";
+import express from "express";
+import { receiveXenditWebhook } from "../controllers/paymentController.js";
+
+const router = express.Router();
+
+router.post("/webhook", receiveXenditWebhook);
+
+export default router;
 
 const get = (sql, params = []) => new Promise((resolve, reject) => {
   db.get(sql, params, (error, row) => error ? reject(error) : resolve(row));
