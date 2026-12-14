@@ -2,7 +2,7 @@
 
 An order-management web application for print-shop customers, staff, and administrators.
 
-**Live URL:** Not provided or verified. Run locally at `http://localhost:3000`.  
+**Live URL:** Not provided or verified. Run locally at `https://print-shop-job-order-and-pricing-system-vi9t.onrender.com`.  
 **Architecture page:** [`docs/architecture.html`](docs/architecture.html) — available from the running app at `/architecture`.
 
 ## 1. Project Title, Description, Live URL, and Badges
@@ -59,7 +59,7 @@ The version ranges above come from `package.json`; actual installed package vers
 
 ## 5. System Architecture
 
-See the full [System Architecture page](docs/architecture.html). When the application is running, open `http://localhost:3000/architecture`.
+See the full [System Architecture page](docs/architecture.html). When the application is running, open `https://print-shop-job-order-and-pricing-system-vi9t.onrender.com/architecture`.
 
 ```mermaid
 flowchart TD
@@ -94,7 +94,7 @@ No course syllabus document was included in the project. The table maps common I
 
 ## 7. RESTful API
 
-All paths below are relative to the local base URL `http://localhost:3000`. Protected routes require `Authorization: Bearer <token>`. JSON request bodies are shown where applicable; `—` means no JSON body. Responses are abbreviated examples based on the controllers.
+All paths below are relative to the local base URL `https://print-shop-job-order-and-pricing-system-vi9t.onrender.com`. Protected routes require `Authorization: Bearer <token>`. JSON request bodies are shown where applicable; `—` means no JSON body. Responses are abbreviated examples based on the controllers.
 
 | Method | Path | Description | Request body / query | Sample response | Role |
 |---|---|---|---|---|---|
@@ -183,7 +183,7 @@ For development with Node's watch mode:
 npm run dev
 ```
 
-The server creates or updates the required PostgreSQL schema during startup. Open `http://localhost:3000`; the health endpoint is `http://localhost:3000/api/health` and the architecture page is `http://localhost:3000/architecture`.
+The server creates or updates the required PostgreSQL schema during startup. Open `https://print-shop-job-order-and-pricing-system-vi9t.onrender.com`; the health endpoint is `https://print-shop-job-order-and-pricing-system-vi9t.onrender.com/api/health` and the architecture page is `https://print-shop-job-order-and-pricing-system-vi9t.onrender.com/architecture`.
 
 ## 10. Environment Variables
 
