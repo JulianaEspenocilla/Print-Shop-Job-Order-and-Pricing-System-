@@ -48,64 +48,104 @@
   <script src="/admin-common.js"></script>
   <script>
     const el = (id) => document.getElementById(id);
-    function cell(row, value) {
-      const td = document.createElement("td");
-      td.className = "border-t p-3";
-      td.textContent = String(value ?? "");
-      row.append(td);
-      return td;
+
+function cell(row, value) {
+  const td = document.createElement("td");
+  td.className = "border-t p-3";
+  td.textContent = String(value ?? "");
+  row.appendChild(td);
+  return td;
+}
+
+function formatDateCell(raw) {
+  if (!raw) return "";
+  const clean =
+    typeof raw === "string"
+      ? raw.trim().replace(" ", "T").replace(/([+-]\d{2}(?::?\d{2})?|Z)Z$/i, "$1")
+      : raw;
+  const d = new Date(clean);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString();
+}
+
+async function load() {
+  try {
+    if (!(await Admin.requireAdmin())) return;
+    const { staff } = await Admin.api("/api/users/staff");
+    const rows = el("rows");
+    rows.replaceChildren();
+
+    if (!staff.length) {
+      const row = document.createElement("tr");
+      const td = cell(row, "No staff accounts have been created.");
+      td.colSpan = 5;
+      rows.append(row);
+      return;
     }
-    async function load() {
-      try {
-        if (!await Admin.requireAdmin()) return;
-        const { staff } = await Admin.api("/api/users/staff");
-        const rows = el("rows"); rows.replaceChildren();
-        if (!staff.length) {
-          const row = document.createElement("tr");
-          const td = cell(row, "No Staff accounts have been created.");
-          td.colSpan = 5; rows.append(row); return;
-        }
-        for (const user of staff) {
-          const row = document.createElement("tr");
-          cell(row, user.name); cell(row, user.email);
-          cell(row, user.isActive ? "Active" : "Inactive");
-          cell(row, user.created_at ? new Date(`${user.created_at}Z`).toLocaleDateString() : "");
-          const actions = document.createElement("td"); actions.className = "border-t p-3";
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = user.isActive
-            ? "rounded bg-rose-50 px-3 py-1.5 text-rose-800"
-            : "rounded bg-emerald-50 px-3 py-1.5 text-emerald-800";
-          button.textContent = user.isActive ? "Deactivate" : "Activate";
-          button.addEventListener("click", async () => {
-            try {
-              await Admin.api(`/api/users/staff/${user.id}/status`, {
-                method: "PATCH", body: JSON.stringify({ isActive: !user.isActive })
-              });
-              await load();
-            } catch (error) { el("message").textContent = error.message; }
+
+    for (const user of staff) {
+      const row = document.createElement("tr");
+      cell(row, user.name);
+      cell(row, user.email);
+      cell(row, user.isActive ? "Active" : "Inactive");
+      cell(
+        row,
+        formatDateCell(user.created_at ?? user.createdAt ?? user.date_registered)
+      );
+
+      const actions = document.createElement("td");
+      actions.className = "border-t p-3";
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = user.isActive
+        ? "rounded bg-rose-50 px-3 py-1.5 text-rose-800"
+        : "rounded bg-emerald-50 px-3 py-1.5 text-emerald-800";
+      button.textContent = user.isActive ? "Deactivate" : "Activate";
+
+      button.addEventListener("click", async () => {
+        try {
+          await Admin.api(`/api/users/staff/${user.id}/status`, {
+            method: "PATCH",
+            body: JSON.stringify({ isActive: !user.isActive }),
           });
-          actions.append(button); row.append(actions); rows.append(row);
+          await load();
+        } catch (error) {
+          el("message").textContent = error.message;
         }
-      } catch (error) { el("message").textContent = error.message; }
+      });
+
+      actions.append(button);
+      row.append(actions);
+      rows.append(row);
     }
-    el("createForm").addEventListener("submit", async (event) => {
-      event.preventDefault(); el("message").textContent = "";
-      try {
-        await Admin.api("/api/users/staff", {
-          method: "POST",
-          body: JSON.stringify({
-            name: el("name").value, email: el("email").value, password: el("password").value
-          })
-        });
-        el("createForm").reset();
-        el("message").textContent = "Staff account created.";
-        await load();
-      } catch (error) { el("message").textContent = error.message; }
+  } catch (error) {
+    el("message").textContent = error.message;
+  }
+}
+
+el("createForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  el("message").textContent = "";
+  try {
+    await Admin.api("/api/users/staff", {
+      method: "POST",
+      body: JSON.stringify({
+        name: el("name").value,
+        email: el("email").value,
+        password: el("password").value,
+      }),
     });
-    el("refresh").addEventListener("click", load);
-    el("logout").addEventListener("click", Admin.logout);
-    load();
+    el("createForm").reset();
+    el("message").textContent = "Staff account created.";
+    await load();
+  } catch (error) {
+    el("message").textContent = error.message;
+  }
+});
+
+el("refresh")?.addEventListener("click", load);
+el("logout")?.addEventListener("click", Admin.logout);
+load();
   </script>
 </body>
 </html>
