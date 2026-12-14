@@ -1,18 +1,11 @@
 import axios from "axios";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import db from "../db/database.js";
-import express from "express";
-import { receiveXenditWebhook } from "../controllers/paymentController.js";
-
-const router = express.Router();
-
-router.post("/webhook", receiveXenditWebhook);
-
-export default router;
 
 const get = (sql, params = []) => new Promise((resolve, reject) => {
   db.get(sql, params, (error, row) => error ? reject(error) : resolve(row));
 });
+
 const run = (sql, params = []) => new Promise((resolve, reject) => {
   db.run(sql, params, function onRun(error, result) {
     if (error) reject(error);
@@ -33,7 +26,8 @@ function sandboxConfiguration() {
   if (process.env.XENDIT_MODE !== "sandbox" || !sandboxKey) {
     throw fail(503, "Test payments are not configured. Only Xendit sandbox credentials are accepted.");
   }
-  return key;}
+  return key;
+}
 
 function paymentRedirects(orderId) {
   const baseUrl = process.env.PUBLIC_BASE_URL?.replace(/\/+$/, "");
@@ -84,7 +78,6 @@ export async function createPayment(req, res) {
     throw fail(409, "This job order has already been paid.");
   }
   if (!Number.isFinite(order.total_price) || order.total_price <= 0) throw fail(409, "This order does not have a payable total.");
-
   const secret = sandboxConfiguration();
   const existingPayment = await get(
     `SELECT id, amount, reference_no, checkout_url, status FROM payments
@@ -104,7 +97,7 @@ export async function createPayment(req, res) {
       }
     });
   }
-  const externalId = `PS-${order.order_number}-${randomUUID()}`;
+  const externalId = 'PS-${order.order_number}-${randomUUID()}';
   const inserted = await run(
     `INSERT INTO payments (job_order_id, amount, provider, reference_no, status)
      VALUES ($1, $2, 'xendit-sandbox', $3, 'Pending') RETURNING id`,
