@@ -186,3 +186,29 @@ export async function setStaffActive(staffId, input = {}) {
   if (!result.rowCount) return null;
   return { id, role: "staff", isActive: input.isActive };
 }
+export async function updateAdminName(adminId, input = {}) {
+  const id = Number(adminId);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    throw fail(400, "Admin ID must be a positive integer.");
+  }
+
+  const name = typeof input?.name === "string" ? input.name.trim() : "";
+  if (name.length < 2 || name.length > 120) {
+    throw fail(400, "Name must be between 2 and 120 characters.");
+  }
+
+  const target = await get("SELECT id, role FROM users WHERE id = $1", [id]);
+  if (!target) return null;
+  if (target.role !== "admin") {
+    throw fail(409, "Only administrator accounts can have their name updated here.");
+  }
+
+  const result = await run(
+    `UPDATE users SET name = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND role = 'admin'`,
+    [name, id]
+  );
+  if (!result.rowCount) return null;
+
+  return await getManagedUser(id);
+}
