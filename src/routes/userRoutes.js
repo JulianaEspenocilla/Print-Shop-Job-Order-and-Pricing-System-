@@ -5,6 +5,7 @@ import {
   getStaffUsers,
   getUserById,
   loginUser,
+  patchAdminName,
   postStaffUser,
   registerUser,
   setUserStatus,
@@ -33,6 +34,7 @@ router.get("/me", authenticate, (req, res, next) => {
   );
 });
 router.get("/:id", authenticate, allowRoles("admin"), getUserById);
+router.put("/:id", authenticate, allowRoles("admin"), patchAdminName);
 router.patch("/:id/status", authenticate, allowRoles("admin"), setUserStatus);
 router.delete("/:id", authenticate, allowRoles("admin"), deleteUser);
 
