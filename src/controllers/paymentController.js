@@ -97,7 +97,7 @@ export async function createPayment(req, res) {
       }
     });
   }
-  const externalId = 'PS-${order.order_number}-${randomUUID()}';
+  const externalId = `PS-${order.order_number}-${randomUUID()}`;
   const inserted = await run(
     `INSERT INTO payments (job_order_id, amount, provider, reference_no, status)
      VALUES ($1, $2, 'xendit-sandbox', $3, 'Pending') RETURNING id`,
