@@ -102,6 +102,64 @@ export async function confirmAdminPayment(paymentId, referenceNo) {
   );
 }
 
+export function combineReportData({ period, from, to, summary, orderGroups, salesGroups, statusGroups, popularServices, importedRows, systemRecords, actualSales }) {
+  const isoDate = (dateValue) => dateValue instanceof Date
+    ? dateValue.toISOString().slice(0, 10) : String(dateValue).slice(0, 10);
+  const periodForDate = (dateValue) => {
+    const date = isoDate(dateValue);
+    if (period === "daily") return date;
+    const parsed = new Date(`${date}T00:00:00Z`);
+    if (period === "monthly") return date.slice(0, 7);
+    const day = parsed.getUTCDay() || 7;
+    parsed.setUTCDate(parsed.getUTCDate() + 4 - day);
+    const yearStart = new Date(Date.UTC(parsed.getUTCFullYear(), 0, 1));
+    const week = Math.ceil((((parsed - yearStart) / 86400000) + 1) / 7);
+    return `${parsed.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+  };
+  const normalizePeriod = (value) => value instanceof Date ? value.toISOString().slice(0, 10) : String(value);
+  const normalizedSalesGroups = salesGroups.map((row) => ({ ...row, period: normalizePeriod(row.period) }));
+  const mergedPeriods = new Map(orderGroups.map((row) => [normalizePeriod(row.period), {
+    period: normalizePeriod(row.period), order_count: Number(row.order_count), imported_count: 0
+  }]));
+  for (const row of importedRows) {
+    const key = periodForDate(row.order_date);
+    const group = mergedPeriods.get(key) || { period: key, order_count: 0, imported_count: 0 };
+    group.order_count += 1;
+    group.imported_count += 1;
+    mergedPeriods.set(key, group);
+  }
+  const mergedStatuses = new Map(statusGroups.map((row) => [row.status, Number(row.count)]));
+  const importedStatusCounts = new Map();
+  for (const row of importedRows) importedStatusCounts.set(row.status, (importedStatusCounts.get(row.status) || 0) + 1);
+  for (const [status, count] of importedStatusCounts) mergedStatuses.set(status, (mergedStatuses.get(status) || 0) + count);
+  const mergedServices = new Map(popularServices.map((row) => [row.service_name, Number(row.order_count)]));
+  for (const row of importedRows) mergedServices.set(row.service_name, (mergedServices.get(row.service_name) || 0) + 1);
+  const orderRecords = [
+    ...systemRecords.map((row) => ({ ...row, order_date: isoDate(row.order_date), source: "System Order" })),
+    ...importedRows.map((row) => ({ ...row, order_date: isoDate(row.order_date), source: "Imported" }))
+  ].sort((a, b) => b.order_date.localeCompare(a.order_date) || a.order_number.localeCompare(b.order_number));
+  const importedCompleted = importedStatusCounts.get("Completed") || 0;
+  const importedCancelled = importedStatusCounts.get("Cancelled") || 0;
+  const normalizedSummary = Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value || 0)]));
+  normalizedSummary.imported_orders = importedRows.length;
+  normalizedSummary.total_orders += importedRows.length;
+  normalizedSummary.completed_orders += importedCompleted;
+  normalizedSummary.cancelled_orders += importedCancelled;
+  return {
+    period,
+    filters: { from: from || null, to: to || null },
+    summary: normalizedSummary,
+    actualSalesTotal: Number(actualSales.total || 0),
+    orderGroups: [...mergedPeriods.values()].sort((a, b) => b.period.localeCompare(a.period)),
+    salesGroups: normalizedSalesGroups,
+    statusGroups: [...mergedStatuses].map(([status, count]) => ({ status, count }))
+      .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status)),
+    popularServices: [...mergedServices].map(([service_name, order_count]) => ({ service_name, order_count }))
+      .sort((a, b) => b.order_count - a.order_count || a.service_name.localeCompare(b.service_name)).slice(0, 10),
+    orderRecords
+  };
+}
+
 export async function getAdminReport({ period = "daily", from, to } = {}) {
   const periodExpression = {
     daily: "job_orders.created_at::date",
@@ -121,7 +179,13 @@ export async function getAdminReport({ period = "daily", from, to } = {}) {
   if (from) { clauses.push(`job_orders.created_at::date >= $${params.length + 1}::date`); params.push(from); }
   if (to) { clauses.push(`job_orders.created_at::date <= $${params.length + 1}::date`); params.push(to); }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  const [summary, orderGroups, salesGroups, statusGroups, popularServices] = await Promise.all([
+  const importedWhere = [
+    ...(from ? ["order_date >= $1::date"] : []),
+    ...(to ? [`order_date <= $${from ? 2 : 1}::date`] : [])
+  ];
+  const importedParams = [from, to].filter(Boolean);
+  const importedFilter = importedWhere.length ? `WHERE ${importedWhere.join(" AND ")}` : "";
+  const [summary, orderGroups, salesGroups, statusGroups, popularServices, importedRows, systemRecords, actualSales] = await Promise.all([
     get(
       `SELECT COUNT(*) AS total_orders,
          SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) AS completed_orders,
@@ -131,13 +195,13 @@ export async function getAdminReport({ period = "daily", from, to } = {}) {
     ),
     all(
       `SELECT ${periodExpression} AS period, COUNT(*) AS order_count
-       FROM job_orders ${where} GROUP BY period ORDER BY period DESC LIMIT 100`, params
+       FROM job_orders ${where} GROUP BY period ORDER BY period DESC`, params
     ),
     all(
       `SELECT ${periodExpression} AS period, COALESCE(SUM(payments.amount), 0) AS sales
        FROM payments JOIN job_orders ON job_orders.id = payments.job_order_id
        ${where}${where ? " AND" : " WHERE"} payments.status = 'Succeeded'
-       GROUP BY period ORDER BY period DESC LIMIT 100`, params
+       GROUP BY period ORDER BY period DESC`, params
     ),
     all(
       `SELECT status, COUNT(*) AS count FROM job_orders ${where}
@@ -146,18 +210,27 @@ export async function getAdminReport({ period = "daily", from, to } = {}) {
     all(
       `SELECT services.name AS service_name, COUNT(*) AS order_count
        FROM job_orders JOIN services ON services.id = job_orders.service_id
-       ${where} GROUP BY services.id ORDER BY order_count DESC, service_name LIMIT 10`, params
+       ${where} GROUP BY services.id ORDER BY order_count DESC, service_name`, params
+    ),
+    all(
+      `SELECT order_number, order_date, service_name, status, amount
+       FROM imported_report_orders ${importedFilter}
+       ORDER BY order_date DESC, order_number`, importedParams
+    ),
+    all(
+      `SELECT job_orders.order_number, job_orders.created_at::date AS order_date,
+              COALESCE(services.name, 'Service') AS service_name, job_orders.status,
+              job_orders.total_price AS amount
+       FROM job_orders LEFT JOIN services ON services.id = job_orders.service_id
+       ${where} ORDER BY job_orders.created_at DESC, job_orders.id DESC`, params
+    ),
+    get(
+      `SELECT COALESCE(SUM(payments.amount), 0) AS total
+       FROM payments JOIN job_orders ON job_orders.id = payments.job_order_id
+       ${where}${where ? " AND" : " WHERE"} payments.status = 'Succeeded'`, params
     )
   ]);
-  return {
-    period,
-    filters: { from: from || null, to: to || null },
-    summary: Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value || 0)])),
-    orderGroups,
-    salesGroups,
-    statusGroups,
-    popularServices
-  };
+  return combineReportData({ period, from, to, summary, orderGroups, salesGroups, statusGroups, popularServices, importedRows, systemRecords, actualSales });
 }
 
 export async function getSystemSettings() {

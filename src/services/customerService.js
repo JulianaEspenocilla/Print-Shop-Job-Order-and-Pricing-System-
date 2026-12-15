@@ -382,7 +382,7 @@ export async function getCustomerOrderDetails(customerId, orderId) {
   delete order.current_status;
   // Keep the response field for existing clients while never exposing internal Staff notes.
   order.production_note = "";
-  const [items, history, payments, attachments] = await Promise.all([
+  const [items, history, payments, attachments, pickupSettings] = await Promise.all([
     all("SELECT description, specifications_json, quantity, unit_price, line_total FROM order_items WHERE job_order_id = $1 ORDER BY id", [id]),
     all(
       `SELECT previous_status, new_status, note, created_at
@@ -398,7 +398,8 @@ export async function getCustomerOrderDetails(customerId, orderId) {
       `SELECT id, original_name, mime_type, size_bytes, created_at
        FROM uploaded_files WHERE job_order_id = $1 ORDER BY id`,
       [id]
-    )
+    ),
+    all("SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('pickup_notice', 'business_address')")
   ]);
   let claim = null;
   if (["Ready for Pickup", "Completed"].includes(order.status)) {
@@ -422,7 +423,9 @@ export async function getCustomerOrderDetails(customerId, orderId) {
       })),
       payments,
       attachments,
-      claim
+      claim,
+      pickup_notice: pickupSettings.find((setting) => setting.setting_key === "pickup_notice")?.setting_value || "",
+      business_address: pickupSettings.find((setting) => setting.setting_key === "business_address")?.setting_value || ""
     }
   };
 }
