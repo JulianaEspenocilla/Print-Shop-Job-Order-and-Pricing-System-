@@ -240,6 +240,135 @@ dialog { color: var(--ink); background: var(--surface); border: 1px solid var(--
 dialog::backdrop { background: rgb(9 16 30 / .54); backdrop-filter: blur(3px); }
 img { max-width: 100%; }
 
+/* Customer order progress tracker */
+#progressSteps.progress-timeline {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0;
+  list-style: none;
+  padding: 0 8px;
+}
+#progressSteps .timeline-step {
+  position: relative;
+  min-width: 0;
+  padding: 0 8px;
+  text-align: center;
+}
+#progressSteps .timeline-step:not(:last-child)::after {
+  position: absolute;
+  z-index: 0;
+  top: 14px;
+  left: calc(50% + 15px);
+  width: calc(100% - 30px);
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  content: "";
+}
+#progressSteps .timeline-step.is-complete:not(:last-child)::after { background: #22a06b; }
+#progressSteps .timeline-marker {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 11px;
+  border: 2px solid #cbd5e1;
+  border-radius: 50%;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+}
+#progressSteps .is-complete .timeline-marker {
+  border-color: #168451;
+  background: #168451;
+  color: #fff;
+}
+#progressSteps .is-current .timeline-marker {
+  border: 3px solid #3157d5;
+  background: #fff;
+  box-shadow: 0 0 0 4px rgb(49 87 213 / 12%);
+}
+#progressSteps .is-current .timeline-marker::after {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #3157d5;
+  content: "";
+}
+#progressSteps .is-upcoming .timeline-marker::after {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+  content: "";
+}
+#progressSteps .timeline-content { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px; }
+#progressSteps .timeline-label { color: #475569; font-size: .88rem; line-height: 1.25; white-space: nowrap; }
+#progressSteps .is-complete .timeline-label { color: #166534; }
+#progressSteps .is-current .timeline-label { color: #1e40af; font-weight: 750; }
+#progressSteps .timeline-date { color: #64748b; font-size: .72rem; line-height: 1.35; font-variant-numeric: tabular-nums; }
+#progressSteps .timeline-step[aria-current="step"] .timeline-content {
+  margin: -7px -4px 0;
+  padding: 7px 4px;
+  border-radius: 11px;
+  background: #eff6ff;
+}
+#progressSteps.is-cancelled { display: block; padding: 0; }
+#progressSteps .timeline-cancelled {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  align-items: center;
+  gap: 4px 12px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 13px 16px;
+  border: 1px solid #fecaca;
+  border-radius: 14px;
+  background: #fff1f2;
+  color: #9f1239;
+}
+#progressSteps .timeline-cancelled .timeline-marker {
+  grid-row: span 2;
+  margin: 0;
+  border-color: #e11d48;
+  background: #e11d48;
+  color: white;
+}
+#progressSteps .timeline-cancelled > span:last-child { color: #881337; font-size: .875rem; }
+@media (max-width: 760px) {
+  #progressSteps.progress-timeline { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 0; }
+  #progressSteps .timeline-step {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    align-items: start;
+    gap: 0 12px;
+    min-height: 56px;
+    padding: 0;
+    text-align: left;
+  }
+  #progressSteps .timeline-step:not(:last-child)::after {
+    top: 28px;
+    bottom: -12px;
+    left: 13px;
+    width: 3px;
+    height: auto;
+  }
+  #progressSteps .timeline-marker { margin: 0; }
+  #progressSteps .timeline-content { align-items: flex-start; gap: 4px; padding-top: 2px; }
+  #progressSteps .timeline-label { white-space: normal; }
+  #progressSteps .timeline-step[aria-current="step"] .timeline-content {
+    margin: -4px 0 0;
+    padding: 4px 8px 7px;
+  }
+  #progressSteps .timeline-cancelled { grid-template-columns: 30px minmax(0, 1fr); width: 100%; }
+}
+
 /* Sign-in and registration */
 body:not(:has(> header)) > div.min-h-screen { padding: 28px 18px; }
 body:not(:has(> header)) > div.min-h-screen > div {

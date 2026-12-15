@@ -123,6 +123,10 @@ byId("pdfButton").addEventListener("click", () => downloadReport("pdf"));
 const importMessage = byId("importMessage");
 const previewRows = byId("previewRows");
 const confirmButton = byId("confirmImportButton");
+byId("importSectionButton").addEventListener("click", () => {
+  byId("importSection").scrollIntoView({ behavior: "smooth", block: "start" });
+  byId("importFile").focus({ preventScroll: true });
+});
 byId("importFile").addEventListener("change", (event) => {
   selectedImportFile = event.target.files[0] || null;
   currentPreview = null;
@@ -130,6 +134,9 @@ byId("importFile").addEventListener("change", (event) => {
   previewRows.replaceChildren();
   byId("previewSummary").textContent = "";
   importMessage.textContent = "";
+  byId("selectedFileInfo").textContent = selectedImportFile
+    ? `${selectedImportFile.name} · ${(selectedImportFile.size / 1024).toFixed(1)} KB`
+    : "";
 });
 
 async function sendImport(path, previewToken = "") {
@@ -189,6 +196,7 @@ confirmButton.addEventListener("click", async () => {
     selectedImportFile = null;
     currentPreview = null;
     byId("importFile").value = "";
+    byId("selectedFileInfo").textContent = "";
     await loadReport();
   } catch (error) {
     confirmButton.disabled = false;

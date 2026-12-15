@@ -34,8 +34,8 @@
           </label>
           <input name="ruleKey" type="hidden">
           <label class="block text-sm font-medium">Pricing option
-            <input name="pricingOption" required minlength="2" maxlength="60" placeholder="Black and White, Colored, A4, Glossy" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5">
-            <span class="mt-1 block text-xs text-slate-500">Enter one option customers select, such as A4, Black and White, or Glossy.</span>
+            <select name="pricingOption" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5"></select>
+            <span class="mt-1 block text-xs text-slate-500">Options are based on the selected service and its existing pricing rules.</span>
           </label>
           <label class="block text-sm font-medium">Pricing name
             <input name="label" required minlength="2" maxlength="100" placeholder="A4 Black and White Printing" class="mt-1 w-full rounded-lg border border-slate-300 p-2.5">
@@ -88,9 +88,67 @@
 
     function optionLabel(ruleKey) {
       const key = ruleKey.replace(/^(size|paper)_/, "");
-      if (key === "black_white" || key === "blackwhite" || key === "bw") return "Black and White";
-      if (key === "color" || key === "colour") return "Colored";
+      if (["black_white", "blackwhite", "black_and_white", "bw"].includes(key)) return "Black and White";
+      if (["color", "colour", "colored", "coloured"].includes(key)) return "Colored";
       return key.replaceAll("_", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+    }
+
+    function normalizedOption(value) {
+      return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    }
+
+    function optionsForService(service, editingRule = null) {
+      const options = new Map();
+      const add = (label, key = makeRuleKey(label)) => {
+        const normalizedLabel = normalizedOption(label);
+        if (label && key && !options.has(key) &&
+            ![...options.values()].some((existing) => normalizedOption(existing) === normalizedLabel)) {
+          options.set(key, label);
+        }
+      };
+      const serviceOptions = (Array.isArray(service?.options) ? service.options : []).map(normalizedOption);
+      const paperTypes = (Array.isArray(service?.paperTypes) ? service.paperTypes : []).map(normalizedOption);
+      const sizes = (Array.isArray(service?.sizes) ? service.sizes : []).map(normalizedOption);
+
+      for (const rule of rules.filter((item) => String(item.serviceId) === String(service?.id))) {
+        add(optionLabel(rule.ruleKey), rule.ruleKey);
+      }
+      if (serviceOptions.some((value) => ["color", "colored", "colour", "coloured", "blackwhite", "bw"].includes(value))) {
+        add("Black and White", "black_white");
+        add("Colored", "color");
+      }
+      if (sizes.includes("a4")) add("A4", "size_a4");
+      if (paperTypes.includes("glossy")) add("Glossy", "paper_glossy");
+
+      if (editingRule && !options.has(editingRule.ruleKey)) {
+        add(optionLabel(editingRule.ruleKey), editingRule.ruleKey);
+      }
+      return [...options].map(([key, label]) => ({ key, label }));
+    }
+
+    function renderPricingOptions(selectedKey = "") {
+      const select = form.elements.pricingOption;
+      const service = services.find((item) => String(item.id) === String(form.elements.serviceId.value));
+      select.replaceChildren();
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = service ? "Select a pricing option" : "Select a service first";
+      select.append(placeholder);
+      for (const optionData of optionsForService(service, rules.find((rule) =>
+        String(rule.id) === form.elements.id.value
+      ))) {
+        const option = document.createElement("option");
+        option.value = optionData.key;
+        option.textContent = optionData.label;
+        select.append(option);
+      }
+      if (selectedKey && ![...select.options].some((option) => option.value === selectedKey)) {
+        const legacy = document.createElement("option");
+        legacy.value = selectedKey;
+        legacy.textContent = optionLabel(selectedKey);
+        select.append(legacy);
+      }
+      select.value = selectedKey;
     }
 
     async function loadData() {
@@ -124,6 +182,7 @@
         }
         if (editingRule) select.value = String(editingRule.serviceId);
         else if (services.some((service) => String(service.id) === selected)) select.value = selected;
+        renderPricingOptions(editingRule?.ruleKey || form.elements.pricingOption.value);
         renderRules();
       } catch (error) {
         message.textContent = error.message;
@@ -183,7 +242,7 @@
       form.elements.id.value = rule.id;
       form.elements.serviceId.value = rule.serviceId;
       form.elements.ruleKey.value = rule.ruleKey;
-      form.elements.pricingOption.value = optionLabel(rule.ruleKey);
+      renderPricingOptions(rule.ruleKey);
       if (rule.calculation === "multiplier" &&
           ![...form.elements.calculation.options].some((option) => option.value === "multiplier")) {
         form.elements.calculation.add(new Option("Multiplier (existing rule)", "multiplier"));
@@ -219,11 +278,7 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const id = form.elements.id.value;
-      const pricingOption = form.elements.pricingOption.value.trim();
-      const existingKey = id ? form.elements.ruleKey.value : "";
-      const ruleKey = id && optionLabel(existingKey) === pricingOption
-        ? existingKey
-        : makeRuleKey(pricingOption);
+      const ruleKey = form.elements.pricingOption.value;
       if (ruleKey.length < 2 || ruleKey.length > 60) {
         Admin.showMessage(document.getElementById("formMessage"), "Pricing option must contain 2–60 letters or numbers.", true);
         return;
@@ -253,9 +308,12 @@
         Admin.showMessage(document.getElementById("formMessage"), error.message, true);
       }
     });
+    form.elements.serviceId.addEventListener("change", () => renderPricingOptions());
     document.getElementById("cancelEdit").addEventListener("click", () => {
       form.reset();
       form.elements.id.value = "";
+      form.elements.ruleKey.value = "";
+      renderPricingOptions();
       form.elements.calculation.querySelector('option[value="multiplier"]')?.remove();
       form.elements.isActive.checked = true;
       document.getElementById("formTitle").textContent = "Add a pricing rule";
