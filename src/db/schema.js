@@ -132,6 +132,23 @@ export const schemaStatements = [
     setting_key TEXT PRIMARY KEY,
     setting_value TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS report_import_batches (
+    id SERIAL PRIMARY KEY,
+    imported_by INTEGER REFERENCES users(id),
+    source_filename TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS imported_report_orders (
+    id SERIAL PRIMARY KEY,
+    order_number TEXT NOT NULL UNIQUE,
+    order_date DATE NOT NULL,
+    service_name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('Pending','Approved','In Progress','Ready for Pickup','Completed','Cancelled')),
+    amount NUMERIC(12,2) CHECK(amount IS NULL OR amount >= 0),
+    batch_id INTEGER NOT NULL REFERENCES report_import_batches(id),
+    imported_by INTEGER REFERENCES users(id),
+    imported_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`
 ];
 
@@ -140,7 +157,10 @@ export const indexStatements = [
   "CREATE INDEX IF NOT EXISTS idx_orders_status_created ON job_orders(status, created_at DESC)",
   "CREATE INDEX IF NOT EXISTS idx_orders_staff_status ON job_orders(assigned_staff_id, status)",
   "CREATE INDEX IF NOT EXISTS idx_payments_order_status ON payments(job_order_id, status)",
-  "CREATE INDEX IF NOT EXISTS idx_status_history_order ON order_status_history(job_order_id, created_at)"
+  "CREATE INDEX IF NOT EXISTS idx_status_history_order ON order_status_history(job_order_id, created_at)",
+  "CREATE INDEX IF NOT EXISTS idx_imported_report_date ON imported_report_orders(order_date)",
+  "CREATE INDEX IF NOT EXISTS idx_imported_report_batch ON imported_report_orders(batch_id)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_imported_report_order_number_ci ON imported_report_orders(lower(order_number))"
 ];
 
 // The starter database may already contain earlier versions of these tables.
