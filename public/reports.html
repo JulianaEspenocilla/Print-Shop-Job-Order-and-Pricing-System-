@@ -1,18 +1,18 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reports | Print Shop Admin</title><script src="https://cdn.tailwindcss.com"></script>  <link rel="stylesheet" href="/app.css">
+<title>Reports | Jushera Print Shop</title><script src="https://cdn.tailwindcss.com"></script>  <link rel="stylesheet" href="/app.css">
 </head>
 <body class="min-h-screen bg-slate-100 text-slate-800">
 <header class="bg-blue-700 text-white shadow"><div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4">
-<div><h1 class="text-xl font-bold">Print Shop · Admin</h1><p class="text-sm text-blue-100">Signed in as <span data-admin-name>Administrator</span></p></div>
+<div><h1 class="text-xl font-bold">Jushera Print Shop - Admin</h1><p class="text-sm text-blue-100">Signed in as <span data-admin-name>Administrator</span></p></div>
 <nav class="flex flex-wrap gap-2 text-sm" aria-label="Administrator navigation"><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-dashboard.html">Overview</a>
 <a class="rounded px-3 py-2 hover:bg-blue-600" href="/manage-orders.html">Orders</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-services.html">Services</a>
 <a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-users.html">Customers</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-payments.html">Payments</a>
 <a class="rounded bg-blue-600 px-3 py-2" href="/reports.html">Reports</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-settings.html">Settings</a>
 <button id="logoutButton" class="rounded bg-white/15 px-3 py-2">Log out</button></nav></div></header>
 <main class="mx-auto max-w-7xl px-5 py-8"><div class="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h2 class="text-3xl font-bold">Reports &amp; records</h2>
-<p class="mt-1 text-slate-600">These summaries are calculated from actual saved job orders and successful payments.</p></div>
-<button id="exportButton" class="rounded-lg bg-emerald-700 px-4 py-2 font-medium text-white">Export CSV</button></div>
+<p class="mt-1 text-slate-600">Order summaries combine system orders with clearly labeled report-only imports; revenue reflects successful system payments only.</p></div>
+<div class="flex flex-wrap gap-2"><button id="exportButton" class="rounded-lg bg-slate-700 px-4 py-2 font-medium text-white">Export CSV</button><button id="excelButton" class="rounded-lg bg-emerald-700 px-4 py-2 font-medium text-white">Download Excel</button><button id="pdfButton" class="rounded-lg bg-rose-700 px-4 py-2 font-medium text-white">Download PDF</button></div></div>
 <form id="filterForm" class="mb-5 flex flex-wrap items-end gap-3 rounded-xl bg-white p-4 shadow-sm">
 <label class="text-sm">Group by<select name="period" class="mt-1 block rounded-lg border p-2"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
 <label class="text-sm">From<input name="from" type="date" class="mt-1 block rounded-lg border p-2"></label>
@@ -24,45 +24,14 @@
 <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Orders</p><p id="orders" class="mt-2 text-3xl font-bold">—</p></article>
 <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Completed</p><p id="completed" class="mt-2 text-3xl font-bold text-emerald-700">—</p></article>
 <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Cancelled</p><p id="cancelled" class="mt-2 text-3xl font-bold text-rose-700">—</p></article>
-<article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Paid orders</p><p id="paid" class="mt-2 text-3xl font-bold text-blue-700">—</p></article></section>
+<article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Paid system orders</p><p id="paid" class="mt-2 text-3xl font-bold text-blue-700">-</p></article><article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Imported report orders</p><p id="imported" class="mt-2 text-3xl font-bold text-violet-700">-</p></article></section>
 <div class="grid gap-6 lg:grid-cols-2">
 <section class="rounded-xl bg-white p-5 shadow-sm"><h3 class="mb-3 text-xl font-semibold">Orders and successful sales by period</h3>
-<div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Period</th><th class="p-3">Orders</th><th class="p-3">Sales</th></tr></thead><tbody id="periodRows"></tbody></table></div></section>
+<div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Period</th><th class="p-3">Orders</th><th class="p-3">Imported</th><th class="p-3">Successful system sales</th></tr></thead><tbody id="periodRows"></tbody></table></div></section>
 <section class="rounded-xl bg-white p-5 shadow-sm"><h3 class="mb-3 text-xl font-semibold">Orders by status</h3><div id="statuses" class="space-y-2"></div></section>
 <section class="rounded-xl bg-white p-5 shadow-sm lg:col-span-2"><h3 class="mb-3 text-xl font-semibold">Most requested services</h3><div class="overflow-x-auto">
 <table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Service</th><th class="p-3">Orders</th></tr></thead><tbody id="serviceRows"></tbody></table></div></section>
+<section class="rounded-xl bg-white p-5 shadow-sm lg:col-span-2"><h3 class="mb-3 text-xl font-semibold">Filtered order records</h3><div class="overflow-x-auto"><table class="w-full min-w-[850px] text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Order ID</th><th class="p-3">Date</th><th class="p-3">Service</th><th class="p-3">Status</th><th class="p-3">Source</th><th class="p-3">Amount</th></tr></thead><tbody id="recordRows"></tbody></table></div><p class="mt-2 text-xs text-slate-500">Imported amounts are report-only and are not counted as successful payment revenue.</p></section>
 </div></main>
-<script src="/admin-common.js"></script><script>
-let currentReport;
-const cell = (tag, text) => { const element=document.createElement(tag); element.textContent=text; element.className="border-t p-3"; return element; };
-async function loadReport(event) {
-  if (event) event.preventDefault();
-  const data = new FormData(document.getElementById("filterForm"));
-  const query = new URLSearchParams([...data.entries()].filter(([,v])=>v));
-  const message=document.getElementById("message"); message.textContent="Loading report…";
-  try {
-    await Admin.requireAdmin(); currentReport=await Admin.api(`/api/admin/reports?${query}`);
-    for(const [id,key] of [["orders","total_orders"],["completed","completed_orders"],["cancelled","cancelled_orders"],["paid","paid_orders"]])
-      document.getElementById(id).textContent=currentReport.summary[key];
-    const sales=new Map(currentReport.salesGroups.map(row=>[row.period,Number(row.sales)]));
-    const table=document.getElementById("periodRows"); table.replaceChildren();
-    for(const row of currentReport.orderGroups) { const tr=document.createElement("tr"); tr.append(cell("td",row.period),cell("td",String(row.order_count)),cell("td",Admin.money(sales.get(row.period)||0))); table.append(tr); }
-    if(!currentReport.orderGroups.length) table.append(cell("td","No orders for this date range."));
-    const statuses=document.getElementById("statuses"); statuses.replaceChildren();
-    for(const row of currentReport.statusGroups) { const p=document.createElement("p"); p.className="flex justify-between border-b py-2"; p.append(cell("span",row.status),cell("span",String(row.count))); statuses.append(p); }
-    const serviceTable=document.getElementById("serviceRows"); serviceTable.replaceChildren();
-    for(const row of currentReport.popularServices) { const tr=document.createElement("tr"); tr.append(cell("td",row.service_name),cell("td",String(row.order_count))); serviceTable.append(tr); }
-    message.textContent=`Report loaded (${currentReport.period}).`;
-  } catch(error) { message.textContent=error.message; }
-}
-function csv(value) { const text=String(value??""); return `"${text.replaceAll('"','""')}"`; }
-document.getElementById("filterForm").addEventListener("submit",loadReport);
-document.getElementById("exportButton").addEventListener("click",()=>{
-  if(!currentReport) { document.getElementById("message").textContent="Load a report before exporting."; return; }
-  const sales=new Map(currentReport.salesGroups.map(r=>[r.period,r.sales]));
-  const lines=[["Period","Orders","Successful sales"],...currentReport.orderGroups.map(r=>[r.period,r.order_count,sales.get(r.period)||0])].map(row=>row.map(csv).join(","));
-  const blob=new Blob([lines.join("\r\n")],{type:"text/csv;charset=utf-8"});
-  const url=URL.createObjectURL(blob), link=document.createElement("a"); link.href=url; link.download=`print-shop-${currentReport.period}-report.csv`; link.click(); URL.revokeObjectURL(url);
-});
-document.getElementById("logoutButton").addEventListener("click",Admin.logout); loadReport();
-</script></body></html>
+<section class="mx-auto mb-10 max-w-7xl px-5"><div class="rounded-xl bg-white p-5 shadow-sm"><h3 class="text-xl font-semibold">Import report orders</h3><p class="mt-1 text-sm text-slate-600">Import report-only records. They never become customer orders or payments.</p><p class="mt-2 text-sm">Required columns: <code>Order ID, Order Date, Service, Status</code>. Optional: <code>Amount</code>. Date format YYYY-MM-DD; status must match an existing system status.</p><button id="templateButton" type="button" class="mt-3 rounded border px-3 py-2 text-sm">Download sample CSV template</button><div class="mt-3 flex flex-wrap items-center gap-3"><input id="importFile" type="file" accept=".csv,.xlsx" class="block max-w-full rounded border p-2"><button id="previewButton" type="button" class="rounded-lg bg-blue-700 px-4 py-2 text-white">Preview file</button><button id="confirmImportButton" type="button" disabled class="rounded-lg bg-emerald-700 px-4 py-2 text-white disabled:opacity-50">Confirm import</button></div><p id="importMessage" class="mt-3 text-sm" role="status" aria-live="polite"></p><div id="previewSummary" class="mt-2 text-sm"></div><div class="mt-3 max-h-80 overflow-auto"><table class="w-full min-w-[700px] text-left text-sm"><thead class="sticky top-0 bg-slate-100"><tr><th class="p-2">Row</th><th class="p-2">Order ID</th><th class="p-2">Date</th><th class="p-2">Service</th><th class="p-2">Status</th><th class="p-2">Amount</th><th class="p-2">Validation</th></tr></thead><tbody id="previewRows"></tbody></table></div></div></section>
+<script src="/admin-common.js"></script><script src="/reports.js"></script></body></html>
