@@ -4,6 +4,7 @@ import ExcelJS from "exceljs";
 import { createExcelReport, createPdfReport } from "../src/services/reportExportService.js";
 
 process.env.DATABASE_URL ||= "postgresql://unit:unit@127.0.0.1:5432/report_unit_test";
+const { default: db } = await import("../src/db/database.js");
 const imports = await import("../src/services/reportImportService.js");
 const { combineReportData, mergeTemporaryReportOrders } = await import("../src/services/adminManagementService.js");
 
@@ -69,6 +70,7 @@ test("xlsx parser reads the first worksheet and rejects unsupported file extensi
   assert.deepEqual(rows[1], ["EXT-9", "2026-04-12", "Posters", "Approved"]);
   await assert.rejects(imports.extractRows(buffer, "orders.xls"), /Only \.xlsx and \.csv/);
   await assert.rejects(imports.extractRows(Buffer.alloc(0), "orders.csv"), /non-empty/);
+  await assert.rejects(imports.extractRows(Buffer.from("not a workbook"), "broken.xlsx"), /valid \.xlsx archive/);
 });
 
 test("import confirmation cannot run without a matching preview token", async () => {
@@ -163,4 +165,71 @@ test("temporary imports are included in filtered reports without changing succes
   assert.throws(() => mergeTemporaryReportOrders(reportFixture, [{
     orderNumber: "BAD", orderDate: "not-a-date", serviceName: "Flyers", status: "Pending"
   }]), /invalid order date/);
+});
+
+test("xlsx importer finds Order Records after the summary sheet in a Jushera report export", async () => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet("Summary").addRows([["Metric", "Value"], ["Total orders", 1]]);
+  const records = workbook.addWorksheet("Order Records");
+  records.addRows([
+    ["Jushera Print Shop"],
+    ["Filtered Order Records"],
+    ["Period: daily"],
+    [],
+    ["Order ID", "Order Date", "Service", "Status", "Source", "Amount"],
+    ["JPS-100", "2026-12-01", "Flyers", "Completed", "System Order", 125]
+  ]);
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+  const rows = await imports.extractRows(bytes, "jushera-daily-report (1).xlsx");
+  const preview = imports.validateImportRows(rows, "jushera-daily-report (1).xlsx");
+  assert.equal(preview.validCount, 1);
+  assert.equal(preview.records[0].orderNumber, "JPS-100");
+});
+
+test("CSV and XLSX preview-confirm workflows use DB reads and never write imported rows", async () => {
+  const originalAll = db.all;
+  const originalRun = db.run;
+  const reads = [];
+  let writes = 0;
+  db.all = (sql, params, callback) => {
+    reads.push(sql);
+    callback(null, []);
+  };
+  db.run = (...args) => { writes += 1; args.at(-1)?.(new Error("Unexpected database write")); };
+  try {
+    const bytes = Buffer.from(
+      "Reference,Created Date,Product,Order Status,Total\r\nCSV-1,2026-12-01,Cards,Pending,42.50\r\n"
+    );
+    const preview = await imports.createReportImportPreview(bytes, "orders.csv", 99);
+    assert.equal(preview.validCount, 1);
+    assert.equal(preview.records[0].orderNumber, "CSV-1");
+    const result = await imports.confirmReportImport(
+      bytes, "orders.csv", 99, preview.previewToken
+    );
+    assert.equal(result.imported, 1);
+    assert.equal(result.records[0].amount, 42.5);
+    assert.equal(writes, 0);
+    assert.equal(reads.length, 4);
+    assert.match(reads[0], /job_orders/);
+    assert.match(reads[1], /imported_report_orders/);
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet("Orders").addRows([
+      ["Order Number", "Date", "Product", "Status", "Amount"],
+      ["XLSX-1", "2026-12-02", "Posters", "Approved", 75]
+    ]);
+    const xlsx = Buffer.from(await workbook.xlsx.writeBuffer());
+    const xlsxPreview = await imports.createReportImportPreview(xlsx, "orders.xlsx", 99);
+    assert.equal(xlsxPreview.validCount, 1);
+    const xlsxResult = await imports.confirmReportImport(
+      xlsx, "orders.xlsx", 99, xlsxPreview.previewToken
+    );
+    assert.equal(xlsxResult.imported, 1);
+    assert.equal(xlsxResult.records[0].orderNumber, "XLSX-1");
+    assert.equal(writes, 0);
+    assert.equal(reads.length, 8);
+  } finally {
+    db.all = originalAll;
+    db.run = originalRun;
+  }
 });
