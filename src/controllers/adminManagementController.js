@@ -1,6 +1,7 @@
 import {
   confirmAdminPayment,
   getAdminReport,
+  mergeTemporaryReportOrders,
   getSystemSettings,
   listAdminPayments,
   updateSystemSettings
@@ -22,8 +23,14 @@ export async function getReport(req, res) {
   return res.status(200).json(await getAdminReport(req.query));
 }
 
-export async function exportExcelReport(req, res) {
+export async function getReportWithTemporaryOrders(req, res) {
   const report = await getAdminReport(req.query);
+  return res.status(200).json(mergeTemporaryReportOrders(report, req.body?.temporaryOrders || []));
+}
+
+export async function exportExcelReport(req, res) {
+  const baseReport = await getAdminReport(req.query);
+  const report = mergeTemporaryReportOrders(baseReport, req.body?.temporaryOrders || []);
   const buffer = await createExcelReport(report);
   res.set({
     "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -33,7 +40,8 @@ export async function exportExcelReport(req, res) {
 }
 
 export async function exportPdfReport(req, res) {
-  const report = await getAdminReport(req.query);
+  const baseReport = await getAdminReport(req.query);
+  const report = mergeTemporaryReportOrders(baseReport, req.body?.temporaryOrders || []);
   const buffer = await createPdfReport(report);
   res.set({
     "Content-Type": "application/pdf",
@@ -47,14 +55,61 @@ function uploadedFilename(req) {
   try { return decodeURIComponent(filename); } catch { return filename; }
 }
 
+function requestedColumnMapping(req) {
+  const raw = String(req.get("x-column-mapping") || "{}");
+  if (raw.length > 4096) {
+    const error = new Error("Column mapping is too large. Preview the file and choose the detected columns.");
+    error.status = 400;
+    throw error;
+  }
+  let mapping;
+  try { mapping = JSON.parse(raw); } catch {
+    const error = new Error("Column selections were not valid. Preview the file again.");
+    error.status = 400;
+    throw error;
+  }
+  if (!mapping || typeof mapping !== "object" || Array.isArray(mapping) ||
+      Object.keys(mapping).some((key) => !["orderNumber", "orderDate", "serviceName", "status", "amount"].includes(key))) {
+    const error = new Error("Column selections were not valid. Preview the file again.");
+    error.status = 400;
+    throw error;
+  }
+  return mapping;
+}
+
+function requestedTemporaryOrderIds(req) {
+  const raw = String(req.get("x-temporary-order-ids") || "[]");
+  if (raw.length > 128_000) {
+    const error = new Error("Temporary imported record list is too large. Clear the current import and preview again.");
+    error.status = 400;
+    throw error;
+  }
+  let ids;
+  try { ids = JSON.parse(raw); } catch {
+    const error = new Error("Temporary imported record list was invalid. Preview the file again.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Array.isArray(ids) || ids.length > 1000 ||
+      ids.some((id) => typeof id !== "string" || id.length > 120)) {
+    const error = new Error("Temporary imported record list is invalid or exceeds 1,000 records.");
+    error.status = 400;
+    throw error;
+  }
+  return ids;
+}
+
 export async function previewReportImport(req, res) {
-  const preview = await createReportImportPreview(req.body, uploadedFilename(req), req.auth.userId);
+  const preview = await createReportImportPreview(
+    req.body, uploadedFilename(req), req.auth.userId, requestedColumnMapping(req), requestedTemporaryOrderIds(req)
+  );
   return res.status(200).json(preview);
 }
 
 export async function importReportFile(req, res) {
   const result = await confirmReportImport(
-    req.body, uploadedFilename(req), req.auth.userId, req.get("x-import-preview-token")
+    req.body, uploadedFilename(req), req.auth.userId, req.get("x-import-preview-token"),
+    requestedColumnMapping(req), requestedTemporaryOrderIds(req)
   );
   return res.status(200).json(result);
 }
