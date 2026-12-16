@@ -5,6 +5,7 @@ import {
   confirmPayment,
   getPayments,
   getReport,
+  getReportWithTemporaryOrders,
   getSettings,
   exportExcelReport,
   exportPdfReport,
@@ -20,8 +21,11 @@ router.get("/dashboard", adminDashboard);
 router.get("/payments", getPayments);
 router.patch("/payments/:id/confirm", confirmPayment);
 router.get("/reports", getReport);
+router.post("/reports", getReportWithTemporaryOrders);
 router.get("/reports/export.xlsx", exportExcelReport);
 router.get("/reports/export.pdf", exportPdfReport);
+router.post("/reports/export.xlsx", exportExcelReport);
+router.post("/reports/export.pdf", exportPdfReport);
 router.post("/reports/import/preview", express.raw({ type: "application/octet-stream", limit: "5mb" }), previewReportImport);
 router.post("/reports/import/confirm", express.raw({ type: "application/octet-stream", limit: "5mb" }), importReportFile);
 router.get("/settings", getSettings);
