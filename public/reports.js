@@ -92,31 +92,7 @@ async function downloadReport(format) {
   }
 }
 
-function csv(value) {
-  return `"${String(value ?? "").replaceAll('"', '""')}"`;
-}
-
 byId("filterForm").addEventListener("submit", loadReport);
-byId("exportButton").addEventListener("click", () => {
-  if (!currentReport) {
-    byId("message").textContent = "Load a report before exporting.";
-    return;
-  }
-  const sales = new Map(currentReport.salesGroups.map((row) => [String(row.period), row.sales]));
-  const lines = [
-    ["Period", "Orders", "Imported Orders", "Successful System Sales"],
-    ...currentReport.orderGroups.map((row) => [
-      row.period, row.order_count, row.imported_count || 0, sales.get(String(row.period)) || 0
-    ])
-  ].map((row) => row.map(csv).join(","));
-  const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `jushera-${currentReport.period}-report.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
-});
 byId("excelButton").addEventListener("click", () => downloadReport("xlsx"));
 byId("pdfButton").addEventListener("click", () => downloadReport("pdf"));
 
