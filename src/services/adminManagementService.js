@@ -145,6 +145,8 @@ export function combineReportData({ period, from, to, summary, orderGroups, sale
   normalizedSummary.total_orders += importedRows.length;
   normalizedSummary.completed_orders += importedCompleted;
   normalizedSummary.cancelled_orders += importedCancelled;
+  const serviceGroups = [...mergedServices].map(([service_name, order_count]) => ({ service_name, order_count }))
+    .sort((a, b) => b.order_count - a.order_count || a.service_name.localeCompare(b.service_name));
   return {
     period,
     filters: { from: from || null, to: to || null },
@@ -154,8 +156,109 @@ export function combineReportData({ period, from, to, summary, orderGroups, sale
     salesGroups: normalizedSalesGroups,
     statusGroups: [...mergedStatuses].map(([status, count]) => ({ status, count }))
       .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status)),
-    popularServices: [...mergedServices].map(([service_name, order_count]) => ({ service_name, order_count }))
-      .sort((a, b) => b.order_count - a.order_count || a.service_name.localeCompare(b.service_name)).slice(0, 10),
+    serviceGroups,
+    popularServices: serviceGroups.slice(0, 10),
+    orderRecords
+  };
+}
+
+export function mergeTemporaryReportOrders(report, temporaryOrders = []) {
+  if (!Array.isArray(temporaryOrders) || temporaryOrders.length > 1000) {
+    throw fail(400, "Temporary report data must contain no more than 1,000 records.");
+  }
+  const from = report.filters?.from || null;
+  const to = report.filters?.to || null;
+  const normalizeDate = (value) => {
+    const date = String(value ?? "").slice(0, 10);
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+      throw fail(400, "Temporary report data contains an invalid order date.");
+    }
+    return date;
+  };
+  const rows = temporaryOrders.map((row) => {
+    const orderNumber = String(row?.orderNumber ?? "").trim();
+    const serviceName = String(row?.serviceName ?? "").trim();
+    const status = String(row?.status ?? "").trim();
+    const orderDate = normalizeDate(row?.orderDate);
+    const amount = row?.amount === null || row?.amount === undefined ? null : Number(row.amount);
+    if (!orderNumber || orderNumber.length > 120 ||
+        !serviceName || serviceName.length > 160 ||
+        !["Pending", "Approved", "In Progress", "Ready for Pickup", "Completed", "Cancelled", "Not Specified"].includes(status) ||
+        (amount !== null && (!Number.isFinite(amount) || amount < 0 || amount > 9999999999.99))) {
+      throw fail(400, "Temporary report data contains an invalid order record.");
+    }
+    return { ...row, orderNumber, orderDate, serviceName, status, amount, source: "Imported" };
+  }).filter((row) => (!from || row.orderDate >= from) && (!to || row.orderDate <= to));
+
+  const existingIds = new Set(report.orderRecords.map((row) => String(row.order_number).toLowerCase()));
+  const seen = new Set();
+  for (const row of rows) {
+    const key = row.orderNumber.toLowerCase();
+    if (existingIds.has(key) || seen.has(key)) {
+      throw fail(400, "Temporary report data contains an Order ID that is already included in this report.");
+    }
+    seen.add(key);
+  }
+
+  const periodForDate = (date) => {
+    if (report.period === "daily") return date;
+    if (report.period === "monthly") return date.slice(0, 7);
+    const parsed = new Date(`${date}T00:00:00Z`);
+    const day = parsed.getUTCDay() || 7;
+    parsed.setUTCDate(parsed.getUTCDate() + 4 - day);
+    const yearStart = new Date(Date.UTC(parsed.getUTCFullYear(), 0, 1));
+    const week = Math.ceil((((parsed - yearStart) / 86400000) + 1) / 7);
+    return `${parsed.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+  };
+
+  const groups = new Map(report.orderGroups.map((row) => [String(row.period), { ...row }]));
+  const statuses = new Map(report.statusGroups.map((row) => [row.status, Number(row.count)]));
+  const services = new Map((report.serviceGroups || report.popularServices)
+    .map((row) => [row.service_name, Number(row.order_count)]));
+  let completed = 0;
+  let cancelled = 0;
+  for (const row of rows) {
+    const key = periodForDate(row.orderDate);
+    const group = groups.get(key) || { period: key, order_count: 0, imported_count: 0 };
+    group.order_count = Number(group.order_count) + 1;
+    group.imported_count = Number(group.imported_count || 0) + 1;
+    groups.set(key, group);
+    statuses.set(row.status, (statuses.get(row.status) || 0) + 1);
+    services.set(row.serviceName, (services.get(row.serviceName) || 0) + 1);
+    if (row.status === "Completed") completed += 1;
+    if (row.status === "Cancelled") cancelled += 1;
+  }
+  const orderRecords = [
+    ...report.orderRecords,
+    ...rows.map((row) => ({
+      order_number: row.orderNumber,
+      order_date: row.orderDate,
+      service_name: row.serviceName,
+      status: row.status,
+      amount: row.amount,
+      source: "Imported",
+      order_date_defaulted: Boolean(row.orderDateDefaulted),
+      order_number_generated: Boolean(row.orderNumberGenerated)
+    }))
+  ].sort((a, b) => b.order_date.localeCompare(a.order_date) || a.order_number.localeCompare(b.order_number));
+
+  const serviceGroups = [...services].map(([service_name, order_count]) => ({ service_name, order_count }))
+    .sort((a, b) => b.order_count - a.order_count || a.service_name.localeCompare(b.service_name));
+  return {
+    ...report,
+    summary: {
+      ...report.summary,
+      total_orders: report.summary.total_orders + rows.length,
+      imported_orders: report.summary.imported_orders + rows.length,
+      completed_orders: report.summary.completed_orders + completed,
+      cancelled_orders: report.summary.cancelled_orders + cancelled
+    },
+    orderGroups: [...groups.values()].sort((a, b) => String(b.period).localeCompare(String(a.period))),
+    statusGroups: [...statuses].map(([status, count]) => ({ status, count }))
+      .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status)),
+    serviceGroups,
+    popularServices: serviceGroups.slice(0, 10),
     orderRecords
   };
 }

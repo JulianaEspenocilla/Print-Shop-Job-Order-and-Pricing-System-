@@ -4,10 +4,29 @@ import db from "../db/database.js";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 1000;
-const requiredHeaders = ["order id", "order date", "service", "status"];
+const MAX_XLSX_ENTRIES = 100;
+const MAX_XLSX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
+const MAX_XLSX_ENTRY_BYTES = 10 * 1024 * 1024;
+const aliases = {
+  orderNumber: ["order id", "order number", "order no", "reference", "reference number", "reference no"],
+  orderDate: ["order date", "date", "created date", "created at"],
+  serviceName: ["service", "product", "product name", "item", "item name"],
+  status: ["status", "order status"],
+  amount: ["amount", "total", "grand total", "price", "selling price"]
+};
+const fieldLabels = {
+  orderNumber: "Order ID",
+  orderDate: "Order Date",
+  serviceName: "Service",
+  status: "Status",
+  amount: "Amount"
+};
 const allowedStatuses = new Set([
   "Pending", "Approved", "In Progress", "Ready for Pickup", "Completed", "Cancelled"
 ]);
+const statusByNormalizedValue = new Map([...allowedStatuses].map((status) => [
+  status.toLowerCase().replace(/\s+/g, " "), status
+]));
 const pendingPreviews = new Map();
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
 
@@ -19,6 +38,54 @@ function fail(status, message) {
   const error = new Error(message);
   error.status = status;
   return error;
+}
+
+function validateXlsxArchive(buffer) {
+  const minimum = Math.max(0, buffer.length - 65_557);
+  let eocd = -1;
+  for (let offset = buffer.length - 22; offset >= minimum; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === 0x06054b50) { eocd = offset; break; }
+  }
+  if (eocd < 0) throw fail(400, "The Excel file is not a valid .xlsx archive.");
+  const entries = buffer.readUInt16LE(eocd + 10);
+  const directorySize = buffer.readUInt32LE(eocd + 12);
+  const directoryOffset = buffer.readUInt32LE(eocd + 16);
+  if (entries === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
+    throw fail(413, "This Excel workbook uses an unsupported archive format.");
+  }
+  if (entries > MAX_XLSX_ENTRIES || directoryOffset + directorySize > eocd) {
+    throw fail(413, "The Excel workbook contains too many or invalid archive entries.");
+  }
+
+  let offset = directoryOffset;
+  let totalUncompressed = 0;
+  for (let index = 0; index < entries; index += 1) {
+    if (offset + 46 > directoryOffset + directorySize ||
+        buffer.readUInt32LE(offset) !== 0x02014b50) {
+      throw fail(400, "The Excel workbook archive is malformed.");
+    }
+    const flags = buffer.readUInt16LE(offset + 8);
+    const compressed = buffer.readUInt32LE(offset + 20);
+    const uncompressed = buffer.readUInt32LE(offset + 24);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    if ((flags & 1) || compressed === 0xffffffff || uncompressed === 0xffffffff) {
+      throw fail(400, "Encrypted and ZIP64 Excel workbooks are not supported.");
+    }
+    if (uncompressed > MAX_XLSX_ENTRY_BYTES) {
+      throw fail(413, "An Excel workbook component exceeds the allowed expanded size.");
+    }
+    totalUncompressed += uncompressed;
+    if (totalUncompressed > MAX_XLSX_UNCOMPRESSED_BYTES) {
+      throw fail(413, "The Excel workbook expands beyond the allowed size.");
+    }
+    if (uncompressed > 0 && (compressed === 0 || uncompressed / compressed > 150)) {
+      throw fail(413, "The Excel workbook has an unsafe compression ratio.");
+    }
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  if (offset > directoryOffset + directorySize) throw fail(400, "The Excel workbook archive is malformed.");
 }
 
 export function parseCsv(text) {
@@ -54,9 +121,21 @@ function normalizeDate(value) {
     return date.toISOString().slice(0, 10);
   }
   const text = String(value ?? "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return "";
-  const parsed = new Date(`${text}T00:00:00.000Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text ? text : "";
+  const iso = text.match(/^(\d{4}-\d{2}-\d{2})(?:[T\s].*)?$/);
+  if (iso) {
+    const parsed = new Date(`${iso[1]}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === iso[1] ? iso[1] : "";
+  }
+  const common = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (common) {
+    const [, monthText, dayText, yearText] = common;
+    const date = new Date(Date.UTC(Number(yearText), Number(monthText) - 1, Number(dayText)));
+    return date.getUTCFullYear() === Number(yearText) &&
+      date.getUTCMonth() === Number(monthText) - 1 &&
+      date.getUTCDate() === Number(dayText)
+      ? date.toISOString().slice(0, 10) : "";
+  }
+  return "";
 }
 
 export async function extractRows(buffer, filename) {
@@ -68,10 +147,14 @@ export async function extractRows(buffer, filename) {
   }
   if (extension !== "xlsx") throw fail(400, "Only .xlsx and .csv files are supported.");
   try {
+    validateXlsxArchive(buffer);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer);
     const sheet = workbook.worksheets[0];
     if (!sheet) throw fail(400, "The workbook does not contain a worksheet.");
+    if (sheet.rowCount > MAX_ROWS + 15 || sheet.columnCount > 100) {
+      throw fail(413, "The Excel worksheet exceeds the allowed row or column limits.");
+    }
     const rows = [];
     sheet.eachRow({ includeEmpty: false }, (row) => {
       rows.push(row.values.slice(1).map((cell) => {
@@ -87,66 +170,161 @@ export async function extractRows(buffer, filename) {
   }
 }
 
-export function validateImportRows(rawRows, filename = "import.csv") {
-  if (rawRows.length < 2) throw fail(400, "The file must contain a header row and at least one data row.");
-  const headers = rawRows[0].map((value) => String(value ?? "").trim().toLowerCase());
-  if (new Set(headers).size !== headers.length) throw fail(400, "The file contains duplicate column headers.");
-  const missing = requiredHeaders.filter((header) => !headers.includes(header));
-  if (missing.length) throw fail(400, `Missing required column(s): ${missing.join(", ")}.`);
-  const indexes = Object.fromEntries(headers.map((header, index) => [header, index]));
-  const dataRows = rawRows.slice(1);
-  if (dataRows.length > MAX_ROWS) throw fail(413, `Import files may contain at most ${MAX_ROWS} data rows.`);
-
-  const seen = new Set();
-  const records = dataRows.map((cells, index) => {
-    const rowNumber = index + 2;
-    const orderNumber = String(cells[indexes["order id"]] ?? "").trim();
-    const orderDate = normalizeDate(cells[indexes["order date"]]);
-    const serviceName = String(cells[indexes.service] ?? "").trim();
-    const status = String(cells[indexes.status] ?? "").trim();
-    const amountText = indexes.amount === undefined ? "" : String(cells[indexes.amount] ?? "").trim();
-    const errors = [];
-    if (!orderNumber || orderNumber.length > 120) errors.push("Order ID is required and must be at most 120 characters.");
-    if (!orderDate) errors.push("Order Date must use YYYY-MM-DD and be a valid date.");
-    if (!serviceName || serviceName.length > 160) errors.push("Service is required and must be at most 160 characters.");
-    if (!allowedStatuses.has(status)) errors.push("Status must match one of the system order statuses.");
-    let amount = null;
-    if (amountText !== "") {
-      amount = Number(amountText.replace(/[$,]/g, ""));
-      if (!Number.isFinite(amount) || amount < 0 || amount > 9999999999.99) {
-        errors.push("Amount must be a valid non-negative number.");
-        amount = null;
-      }
-    }
-    const key = orderNumber.toLowerCase();
-    if (key && seen.has(key)) errors.push("Duplicate Order ID in this file.");
-    if (key) seen.add(key);
-    return { rowNumber, orderNumber, orderDate, serviceName, status, amount, errors };
-  }).filter((record) => record.orderNumber || record.errors.length);
-
-  return {
-    previewId: randomUUID(),
-    filename: String(filename).slice(0, 255),
-    records,
-    validCount: records.filter((record) => record.errors.length === 0).length,
-    rejectedCount: records.filter((record) => record.errors.length > 0).length
-  };
+function normalizeHeader(value) {
+  return String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
 }
 
-export function markExistingOrderIds(preview, existingIds) {
-  const existing = new Set(existingIds.map((id) => String(id).toLowerCase()));
-  for (const record of preview.records) {
-    if (record.orderNumber && existing.has(record.orderNumber.toLowerCase())) {
-      record.errors.push("Order ID already exists in system or imported report records.");
-    }
-  }
+function countRecords(preview) {
   preview.validCount = preview.records.filter((record) => record.errors.length === 0).length;
   preview.rejectedCount = preview.records.filter((record) => record.errors.length > 0).length;
   return preview;
 }
 
-export async function inspectReportImport(buffer, filename) {
-  const preview = validateImportRows(await extractRows(buffer, filename), filename);
+export function validateImportRows(rawRows, filename = "import.csv", mapping = {}, referenceSeed = randomUUID()) {
+  if (rawRows.length < 2) throw fail(400, "The file must contain a header row and at least one order record.");
+  let headerRowIndex = -1;
+  let selectedHeaders = [];
+  let highestScore = 0;
+  for (let rowIndex = 0; rowIndex < Math.min(rawRows.length - 1, 15); rowIndex += 1) {
+    const headers = rawRows[rowIndex].map((value, index) => ({
+      index, label: String(value ?? "").trim(), normalized: normalizeHeader(value)
+    }));
+    const score = new Set(headers.flatMap(({ normalized }) =>
+      Object.entries(aliases).filter(([, names]) => names.includes(normalized)).map(([field]) => field)
+    )).size;
+    if (score > highestScore) {
+      highestScore = score;
+      headerRowIndex = rowIndex;
+      selectedHeaders = headers;
+    }
+  }
+  if (headerRowIndex < 0) {
+    throw fail(400, "Could not identify order columns. Include a recognizable heading such as Order Number, Date, Product, Status, or Total.");
+  }
+
+  const candidates = Object.fromEntries(Object.entries(aliases).map(([field, names]) => [
+    field,
+    selectedHeaders.filter((header) => names.includes(header.normalized))
+  ]));
+  const indexes = {};
+  const mappingOptions = [];
+  for (const [field, options] of Object.entries(candidates)) {
+    if (!options.length) continue;
+    if (options.length === 1) {
+      indexes[field] = options[0].index;
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(mapping, field)) {
+      mappingOptions.push({
+        field,
+        label: fieldLabels[field],
+        candidates: options.map(({ index, label }) => ({
+          index,
+          header: label || `Column ${index + 1}`,
+          samples: rawRows.slice(headerRowIndex + 1, headerRowIndex + 4)
+            .map((row) => String(row[index] ?? "").trim()).filter(Boolean)
+        }))
+      });
+      continue;
+    }
+    const selectedIndex = mapping[field] === null ? null : Number(mapping[field]);
+    if (selectedIndex !== null && !options.some((option) => option.index === selectedIndex)) {
+      throw fail(400, `Choose one of the detected columns for ${fieldLabels[field]}.`);
+    }
+    if (selectedIndex !== null) indexes[field] = selectedIndex;
+  }
+
+  const base = {
+    previewId: randomUUID(),
+    filename: String(filename).slice(0, 255),
+    headerRow: headerRowIndex + 1,
+    detectedColumns: Object.fromEntries(Object.entries(indexes).map(([field, index]) => [
+      field, selectedHeaders[index]?.label || `Column ${index + 1}`
+    ])),
+    mappingRequired: mappingOptions.length > 0,
+    mappingOptions,
+    records: []
+  };
+  if (mappingOptions.length) return { ...base, validCount: 0, rejectedCount: 0 };
+
+  const dataRows = rawRows.slice(headerRowIndex + 1)
+    .map((cells, offset) => ({ cells, rowNumber: headerRowIndex + offset + 2 }))
+    .filter(({ cells }) => cells.some((value) => String(value ?? "").trim() !== ""));
+  if (dataRows.length > MAX_ROWS) throw fail(413, `Import files may contain at most ${MAX_ROWS} non-empty data rows.`);
+
+  const importDate = new Date().toISOString().slice(0, 10);
+  const seen = new Set();
+  const records = dataRows.map(({ cells, rowNumber }) => {
+    const suppliedOrderNumber = indexes.orderNumber === undefined
+      ? "" : String(cells[indexes.orderNumber] ?? "").trim();
+    const orderNumberGenerated = !suppliedOrderNumber;
+    const orderNumber = suppliedOrderNumber || `IMP-${referenceSeed}-${rowNumber}`;
+    const dateText = indexes.orderDate === undefined ? "" : cells[indexes.orderDate];
+    const orderDate = normalizeDate(dateText) || (String(dateText ?? "").trim() ? "" : importDate);
+    const orderDateDefaulted = !String(dateText ?? "").trim();
+    const suppliedService = indexes.serviceName === undefined
+      ? "" : String(cells[indexes.serviceName] ?? "").trim();
+    const serviceName = suppliedService || "Not Specified";
+    const rawStatus = indexes.status === undefined ? "" : String(cells[indexes.status] ?? "").trim();
+    const status = rawStatus
+      ? statusByNormalizedValue.get(rawStatus.toLowerCase().replace(/\s+/g, " ")) || rawStatus
+      : "Not Specified";
+    const amountText = indexes.amount === undefined ? "" : String(cells[indexes.amount] ?? "").trim();
+    const errors = [];
+    const warnings = [];
+    if (orderNumber.length > 120) errors.push("Order ID must be at most 120 characters.");
+    if (!orderDate) errors.push("Order Date is not a valid date.");
+    if (serviceName.length > 160) errors.push("Service must be at most 160 characters.");
+    if (rawStatus && !allowedStatuses.has(status)) errors.push("Status does not match a supported system order status.");
+    let amount = null;
+    if (amountText !== "") {
+      amount = Number(amountText.replace(/[$,₱\s]/g, ""));
+      if (!Number.isFinite(amount) || amount < 0 || amount > 9999999999.99) {
+        errors.push("Amount must be a valid non-negative number.");
+        amount = null;
+      }
+    }
+    if (orderNumberGenerated) warnings.push("Order ID was generated because the file did not provide one.");
+    if (orderDateDefaulted) warnings.push(`Order Date defaulted to the import date (${importDate}).`);
+    if (!suppliedService) warnings.push("Service was not provided.");
+    if (!rawStatus) warnings.push("Status was not provided.");
+    const key = orderNumber.toLowerCase();
+    if (seen.has(key)) errors.push("Duplicate Order ID in this file.");
+    seen.add(key);
+    return {
+      rowNumber, orderNumber, orderNumberGenerated, orderDate, orderDateDefaulted,
+      serviceName, status, amount, errors, warnings, source: "Imported"
+    };
+  });
+  return countRecords({ ...base, mappingRequired: false, records });
+}
+
+export function markExistingOrderIds(preview, existingIds) {
+  const existing = new Set(existingIds.map((id) => String(id).toLowerCase()));
+  for (const record of preview.records) {
+    if (record.orderNumber && existing.has(record.orderNumber.toLowerCase()) &&
+        !record.errors.some((error) => error.includes("Duplicate Order ID") || error.includes("already exists"))) {
+      record.errors.push("Order ID already exists in system or imported report records.");
+    }
+  }
+  return countRecords(preview);
+}
+
+function duplicateRecord(record) {
+  return record.errors.some((error) =>
+    error.includes("Duplicate Order ID") || error.includes("already exists") || error.includes("another request")
+  );
+}
+
+function mappingFingerprint(mapping, temporaryOrderIds) {
+  const normalizedMapping = Object.fromEntries(Object.entries(mapping || {}).sort(([a], [b]) => a.localeCompare(b)));
+  const normalizedIds = [...new Set((temporaryOrderIds || []).map((id) => String(id).toLowerCase()))].sort();
+  return JSON.stringify({ mapping: normalizedMapping, temporaryOrderIds: normalizedIds });
+}
+
+export async function inspectReportImport(buffer, filename, mapping = {}, temporaryOrderIds = []) {
+  const preview = validateImportRows(await extractRows(buffer, filename), filename, mapping, digest(buffer).slice(0, 16));
+  if (preview.mappingRequired) return preview;
   const ids = preview.records.filter((record) => record.orderNumber).map((record) => record.orderNumber);
   if (ids.length) {
     const actual = await db.all(
@@ -159,74 +337,45 @@ export async function inspectReportImport(buffer, filename) {
     );
     markExistingOrderIds(preview, [...actual, ...imported].map((row) => row.order_number));
   }
+  if (temporaryOrderIds.length) markExistingOrderIds(preview, temporaryOrderIds);
   return preview;
 }
 
-export async function createReportImportPreview(buffer, filename, adminId) {
+export async function createReportImportPreview(buffer, filename, adminId, mapping = {}, temporaryOrderIds = []) {
   const now = Date.now();
   for (const [token, preview] of pendingPreviews) {
     if (preview.expiresAt <= now) pendingPreviews.delete(token);
   }
   while (pendingPreviews.size >= 100) pendingPreviews.delete(pendingPreviews.keys().next().value);
-  const preview = await inspectReportImport(buffer, filename);
+  const preview = await inspectReportImport(buffer, filename, mapping, temporaryOrderIds);
   const previewToken = randomUUID();
   pendingPreviews.set(previewToken, {
     adminId: Number(adminId),
     filename: preview.filename,
     digest: digest(buffer),
+    mappingFingerprint: mappingFingerprint(mapping, temporaryOrderIds),
     expiresAt: now + PREVIEW_TTL_MS
   });
   return { ...preview, previewToken };
 }
 
-export async function confirmReportImport(buffer, filename, adminId, previewToken) {
+export async function confirmReportImport(buffer, filename, adminId, previewToken, mapping = {}, temporaryOrderIds = []) {
   const pending = pendingPreviews.get(String(previewToken || ""));
   if (!pending || pending.expiresAt <= Date.now() ||
       pending.adminId !== Number(adminId) || pending.filename !== String(filename).slice(0, 255) ||
-      pending.digest !== digest(buffer)) {
-    throw fail(409, "Preview is missing, expired, or does not match this file. Preview the file again before confirming.");
+      pending.digest !== digest(buffer) ||
+      pending.mappingFingerprint !== mappingFingerprint(mapping, temporaryOrderIds)) {
+    throw fail(409, "Preview is missing, expired, or does not match this file and column selection. Preview the file again before confirming.");
   }
-  const preview = await inspectReportImport(buffer, filename);
+  const preview = await inspectReportImport(buffer, filename, mapping, temporaryOrderIds);
   const valid = preview.records.filter((record) => record.errors.length === 0);
-  if (!valid.length) {
-    pendingPreviews.delete(String(previewToken));
-    return { imported: 0, duplicates: preview.records.filter((r) => r.errors.some((e) => e.includes("Duplicate") || e.includes("already exists"))).length,
-      rejected: preview.rejectedCount, errors: preview.records.filter((r) => r.errors.length).map(({ rowNumber, errors }) => ({ rowNumber, errors })) };
-  }
-  const client = await db.pool.connect();
-  let inserted = 0;
-  try {
-    await client.query("BEGIN");
-    const batch = await client.query(
-      "INSERT INTO report_import_batches (imported_by, source_filename) VALUES ($1, $2) RETURNING id",
-      [adminId, preview.filename]
-    );
-    for (const record of valid) {
-      const result = await client.query(
-        `INSERT INTO imported_report_orders
-           (order_number, order_date, service_name, status, amount, batch_id, imported_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         ON CONFLICT DO NOTHING RETURNING id`,
-        [record.orderNumber, record.orderDate, record.serviceName, record.status, record.amount,
-          batch.rows[0].id, adminId]
-      );
-      if (result.rowCount) inserted += 1;
-      else record.errors.push("Order ID was imported by another request; this row was not overwritten.");
-    }
-    if (inserted) await client.query("COMMIT");
-    else await client.query("ROLLBACK");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
   pendingPreviews.delete(String(previewToken));
-  const duplicateCount = preview.records.filter((r) => r.errors.some((e) => e.includes("Duplicate") || e.includes("already exists") || e.includes("another request"))).length;
+  const duplicateCount = preview.records.filter(duplicateRecord).length;
   return {
-    imported: inserted,
+    imported: valid.length,
     duplicates: duplicateCount,
-    rejected: preview.records.filter((r) => r.errors.length && !r.errors.some((e) => e.includes("Duplicate") || e.includes("already exists") || e.includes("another request"))).length,
-    errors: preview.records.filter((r) => r.errors.length).map(({ rowNumber, errors }) => ({ rowNumber, errors }))
+    rejected: preview.records.filter((record) => record.errors.length && !duplicateRecord(record)).length,
+    records: valid,
+    errors: preview.records.filter((record) => record.errors.length).map(({ rowNumber, errors }) => ({ rowNumber, errors }))
   };
 }
