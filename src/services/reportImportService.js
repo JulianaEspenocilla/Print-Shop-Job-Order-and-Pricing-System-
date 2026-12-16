@@ -29,6 +29,9 @@ const statusByNormalizedValue = new Map([...allowedStatuses].map((status) => [
 ]));
 const pendingPreviews = new Map();
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
+const all = (sql, params) => new Promise((resolve, reject) => {
+  db.all(sql, params, (error, rows) => error ? reject(error) : resolve(rows));
+});
 
 function digest(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
@@ -150,20 +153,30 @@ export async function extractRows(buffer, filename) {
     validateXlsxArchive(buffer);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer);
-    const sheet = workbook.worksheets[0];
-    if (!sheet) throw fail(400, "The workbook does not contain a worksheet.");
-    if (sheet.rowCount > MAX_ROWS + 15 || sheet.columnCount > 100) {
-      throw fail(413, "The Excel worksheet exceeds the allowed row or column limits.");
-    }
-    const rows = [];
-    sheet.eachRow({ includeEmpty: false }, (row) => {
-      rows.push(row.values.slice(1).map((cell) => {
-        if (cell && typeof cell === "object" && "text" in cell) return cell.text;
-        if (cell && typeof cell === "object" && "result" in cell) return cell.result;
-        return cell;
-      }));
+    if (!workbook.worksheets.length) throw fail(400, "The workbook does not contain a worksheet.");
+    const sheets = workbook.worksheets.map((sheet) => {
+      if (sheet.rowCount > MAX_ROWS + 15 || sheet.columnCount > 100) {
+        throw fail(413, "The Excel worksheet exceeds the allowed row or column limits.");
+      }
+      const rows = [];
+      sheet.eachRow({ includeEmpty: true }, (row) => {
+        rows.push(row.values.slice(1).map((cell) => {
+          if (cell && typeof cell === "object" && "text" in cell) return cell.text;
+          if (cell && typeof cell === "object" && "result" in cell) return cell.result;
+          return cell;
+        }));
+      });
+      return rows;
     });
-    return rows;
+    // Report exports put summary sheets first; choose the worksheet that most
+    // closely resembles an order table instead of blindly reading worksheet 1.
+    const scoreSheet = (rows) => rows.slice(0, 15).reduce((best, row) => {
+      const score = new Set(row.map(normalizeHeader).flatMap((header) =>
+        Object.entries(aliases).filter(([, names]) => names.includes(header)).map(([field]) => field)
+      )).size;
+      return Math.max(best, score);
+    }, 0);
+    return sheets.reduce((best, rows) => scoreSheet(rows) > scoreSheet(best) ? rows : best, sheets[0]);
   } catch (error) {
     if (error.status) throw error;
     throw fail(400, "The Excel file could not be read. Please use a valid .xlsx workbook.");
@@ -327,11 +340,11 @@ export async function inspectReportImport(buffer, filename, mapping = {}, tempor
   if (preview.mappingRequired) return preview;
   const ids = preview.records.filter((record) => record.orderNumber).map((record) => record.orderNumber);
   if (ids.length) {
-    const actual = await db.all(
+    const actual = await all(
       "SELECT order_number FROM job_orders WHERE lower(order_number) = ANY($1::text[])",
       [ids.map((id) => id.toLowerCase())]
     );
-    const imported = await db.all(
+    const imported = await all(
       "SELECT order_number FROM imported_report_orders WHERE lower(order_number) = ANY($1::text[])",
       [ids.map((id) => id.toLowerCase())]
     );
