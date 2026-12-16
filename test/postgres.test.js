@@ -121,7 +121,7 @@ test("PostgreSQL connection, schema, auth, order, payment, and file workflows", 
         getCustomerAttachment
       },
       { changeOrderStatus },
-      { confirmAdminPayment, getAdminReport },
+      { confirmAdminPayment, getAdminReport, mergeTemporaryReportOrders },
       { createReportImportPreview, confirmReportImport },
       { receiveXenditWebhook }
     ] = await Promise.all([
@@ -239,6 +239,8 @@ test("PostgreSQL connection, schema, auth, order, payment, and file workflows", 
 
     const operationalOrderCount = Number((await db.query("SELECT COUNT(*) AS count FROM job_orders")).rows[0].count);
     const paymentCountBeforeImport = Number((await db.query("SELECT COUNT(*) AS count FROM payments")).rows[0].count);
+    const importRecordCountBefore = Number((await db.query("SELECT COUNT(*) AS count FROM imported_report_orders")).rows[0].count);
+    const importBatchCountBefore = Number((await db.query("SELECT COUNT(*) AS count FROM report_import_batches")).rows[0].count);
     const reportBeforeImport = await getAdminReport({});
     const reportDate = new Date().toISOString().slice(0, 10);
     const csvImport = Buffer.from(
@@ -253,15 +255,18 @@ test("PostgreSQL connection, schema, auth, order, payment, and file workflows", 
     );
     assert.equal(importResult.imported, 1);
     assert.equal(importResult.duplicates, 1);
-    const reportAfterImport = await getAdminReport({});
+    const reportAfterImport = mergeTemporaryReportOrders(reportBeforeImport, importResult.records);
     assert.equal(reportAfterImport.summary.total_orders, reportBeforeImport.summary.total_orders + 1);
     assert.equal(reportAfterImport.summary.imported_orders, reportBeforeImport.summary.imported_orders + 1);
     assert.equal(reportAfterImport.actualSalesTotal, reportBeforeImport.actualSalesTotal);
     assert.ok(reportAfterImport.orderRecords.some((row) => row.order_number === `EXT-${schema}` && row.source === "Imported"));
-    const filteredImportedReport = await getAdminReport({ from: reportDate, to: reportDate });
-    assert.equal(filteredImportedReport.summary.imported_orders, 1);
+    const filteredBaseReport = await getAdminReport({ from: reportDate, to: reportDate });
+    const filteredImportedReport = mergeTemporaryReportOrders(filteredBaseReport, importResult.records);
+    assert.equal(filteredImportedReport.summary.imported_orders, filteredBaseReport.summary.imported_orders + 1);
     assert.equal(Number((await db.query("SELECT COUNT(*) AS count FROM job_orders")).rows[0].count), operationalOrderCount);
     assert.equal(Number((await db.query("SELECT COUNT(*) AS count FROM payments")).rows[0].count), paymentCountBeforeImport);
+    assert.equal(Number((await db.query("SELECT COUNT(*) AS count FROM imported_report_orders")).rows[0].count), importRecordCountBefore);
+    assert.equal(Number((await db.query("SELECT COUNT(*) AS count FROM report_import_batches")).rows[0].count), importBatchCountBefore);
 
     const pdfOne = Buffer.from("%PDF-1.4\nPostgres upload one\n");
     const pdfTwo = Buffer.from("%PDF-1.4\nPostgres upload two\n");

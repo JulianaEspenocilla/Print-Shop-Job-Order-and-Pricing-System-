@@ -5,7 +5,7 @@ import { createExcelReport, createPdfReport } from "../src/services/reportExport
 
 process.env.DATABASE_URL ||= "postgresql://unit:unit@127.0.0.1:5432/report_unit_test";
 const imports = await import("../src/services/reportImportService.js");
-const { combineReportData } = await import("../src/services/adminManagementService.js");
+const { combineReportData, mergeTemporaryReportOrders } = await import("../src/services/adminManagementService.js");
 
 test("CSV parser handles quoted commas and escaped quotes", () => {
   assert.deepEqual(imports.parseCsv('Order ID,Service\r\nX-1,"Cards, ""glossy"""\r\n'), [
@@ -14,7 +14,7 @@ test("CSV parser handles quoted commas and escaped quotes", () => {
   ]);
 });
 
-test("import validation accepts valid report rows and rejects invalid and duplicate IDs", () => {
+test("import validation accepts flexible columns and rejects invalid and duplicate IDs", () => {
   const preview = imports.validateImportRows([
     ["Order ID", "Order Date", "Service", "Status", "Amount"],
     ["EXT-1", "2026-05-01", "Flyers", "Completed", "125.50"],
@@ -30,13 +30,33 @@ test("import validation accepts valid report rows and rejects invalid and duplic
   imports.markExistingOrderIds(preview, ["EXT-1", "ext-1"]);
   assert.equal(preview.validCount, 0);
   assert.match(preview.records[0].errors.join(" "), /already exists/);
-  assert.throws(
-    () => imports.validateImportRows([
-      ["Order ID", "order id", "Order Date", "Service", "Status"],
-      ["A", "B", "2026-01-01", "Flyers", "Pending"]
-    ]),
-    /duplicate column headers/
-  );
+  const ambiguous = imports.validateImportRows([
+    ["Order ID", "order id", "Order Date", "Service", "Status"],
+    ["A", "B", "2026-01-01", "Flyers", "Pending"]
+  ]);
+  assert.equal(ambiguous.mappingRequired, true);
+  assert.equal(ambiguous.mappingOptions[0].field, "orderNumber");
+  const chosen = imports.validateImportRows([
+    ["Order ID", "order id", "Order Date", "Service", "Status"],
+    ["A", "B", "2026-01-01", "Flyers", "Pending"]
+  ], "orders.csv", { orderNumber: 1 });
+  assert.equal(chosen.records[0].orderNumber, "B");
+});
+
+test("import validation permits optional columns, skips empty rows, and defaults missing IDs and dates", () => {
+  const preview = imports.validateImportRows([
+    ["Reference", "Order Status"],
+    ["", "Completed"],
+    ["", "Pending"],
+    ["", ""]
+  ], "loose.csv", {}, "ab12");
+  assert.equal(preview.validCount, 2);
+  assert.match(preview.records[0].orderNumber, /^IMP-ab12-2$/);
+  assert.match(preview.records[1].orderNumber, /^IMP-ab12-3$/);
+  assert.equal(preview.records[0].serviceName, "Not Specified");
+  assert.equal(preview.records[0].status, "Completed");
+  assert.equal(preview.records[0].amount, null);
+  assert.equal(preview.records[0].orderDateDefaulted, true);
 });
 
 test("xlsx parser reads the first worksheet and rejects unsupported file extensions", async () => {
@@ -121,4 +141,26 @@ test("report aggregation includes imported orders but leaves payment revenue unc
   assert.equal(report.orderGroups.find((row) => row.period === "2026-01-16").imported_count, 1);
   assert.equal(report.statusGroups.find((row) => row.status === "Completed").count, 9);
   assert.deepEqual(new Set(report.orderRecords.map((row) => row.source)), new Set(["System Order", "Imported"]));
+});
+
+test("temporary imports are included in filtered reports without changing successful payment revenue", async () => {
+  const report = mergeTemporaryReportOrders(reportFixture, [{
+    orderNumber: "TEMP-1", orderDate: "2026-01-20", serviceName: "Banners",
+    status: "Completed", amount: 999, source: "Imported"
+  }]);
+  assert.equal(report.summary.total_orders, 3);
+  assert.equal(report.summary.imported_orders, 2);
+  assert.equal(report.summary.completed_orders, 2);
+  assert.equal(report.actualSalesTotal, reportFixture.actualSalesTotal);
+  assert.equal(report.orderRecords.find((row) => row.order_number === "TEMP-1").source, "Imported");
+  assert.equal(report.popularServices.find((row) => row.service_name === "Banners").order_count, 1);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(await createExcelReport(report)));
+  assert.ok(workbook.getWorksheet("Order Records").getSheetValues()
+    .some((values) => values.includes("TEMP-1") && values.includes("Imported")));
+  const pdf = await createPdfReport(report);
+  assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+  assert.throws(() => mergeTemporaryReportOrders(reportFixture, [{
+    orderNumber: "BAD", orderDate: "not-a-date", serviceName: "Flyers", status: "Pending"
+  }]), /invalid order date/);
 });
