@@ -264,6 +264,48 @@ test("temporary imports are included in filtered reports without changing succes
   }]), /invalid order date/);
 });
 
+test("temporary imports update order dashboard sections while preserving paid orders and sales", () => {
+  const base = {
+    ...reportFixture,
+    summary: {
+      total_orders: 50,
+      imported_orders: 0,
+      completed_orders: 12,
+      cancelled_orders: 3,
+      paid_orders: 17
+    },
+    orderGroups: [{ period: "2026-01", order_count: 50, imported_count: 0 }],
+    statusGroups: [{ status: "Pending", count: 35 }, { status: "Completed", count: 12 }, { status: "Cancelled", count: 3 }],
+    serviceGroups: [{ service_name: "Flyers", order_count: 50 }],
+    popularServices: [{ service_name: "Flyers", order_count: 50 }],
+    orderRecords: [],
+    salesGroups: [{ period: "2026-01", sales: 4321 }],
+    actualSalesTotal: 4321
+  };
+  const imported = Array.from({ length: 10 }, (_, index) => ({
+    orderNumber: `NEW-${index + 1}`,
+    orderDate: `2026-01-${String(index + 10).padStart(2, "0")}`,
+    serviceName: index < 5 ? "Flyers" : "Cards",
+    status: index === 0 ? "Completed" : index === 1 ? "Cancelled" : "Pending",
+    amount: 999
+  }));
+
+  const report = mergeTemporaryReportOrders(base, imported);
+  assert.equal(report.summary.total_orders, 60);
+  assert.equal(report.summary.imported_orders, 10);
+  assert.equal(report.summary.completed_orders, 13);
+  assert.equal(report.summary.cancelled_orders, 4);
+  assert.equal(report.summary.paid_orders, 17);
+  assert.equal(report.actualSalesTotal, 4321);
+  assert.equal(report.salesGroups[0].sales, 4321);
+  assert.equal(report.orderRecords.length, 10);
+  assert.ok(report.orderRecords.every((row) => row.source === "Imported"));
+  assert.equal(report.orderGroups.reduce((sum, row) => sum + row.imported_count, 0), 10);
+  assert.equal(report.statusGroups.find((row) => row.status === "Completed").count, 13);
+  assert.equal(report.statusGroups.find((row) => row.status === "Cancelled").count, 4);
+  assert.equal(report.serviceGroups.find((row) => row.service_name === "Cards").order_count, 5);
+});
+
 test("Excel period labels and totals respect daily, weekly, monthly, and yearly grouping", async () => {
   const cases = [
     ["daily", "2026-12-12", "2026-12-12"],
