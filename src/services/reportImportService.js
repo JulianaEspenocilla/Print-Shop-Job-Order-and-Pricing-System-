@@ -8,8 +8,9 @@ const MAX_XLSX_ENTRIES = 100;
 const MAX_XLSX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
 const MAX_XLSX_ENTRY_BYTES = 10 * 1024 * 1024;
 const aliases = {
-  orderNumber: ["order id", "order number", "order no", "reference", "reference number", "reference no"],
+  orderNumber: ["order id", "order number", "job order id", "job order number", "order no", "reference", "reference number", "reference no", "reference code"],
   orderDate: ["order date", "date", "created date", "created at"],
+  customerName: ["customer", "customer name", "client", "client name"],
   serviceName: ["service", "product", "product name", "item", "item name"],
   status: ["status", "order status"],
   amount: ["amount", "amount not payment revenue", "total", "grand total", "price", "selling price"]
@@ -17,6 +18,7 @@ const aliases = {
 const fieldLabels = {
   orderNumber: "Order ID",
   orderDate: "Order Date",
+  customerName: "Customer Name",
   serviceName: "Service",
   status: "Status",
   amount: "Amount"
@@ -166,17 +168,37 @@ export async function extractRows(buffer, filename) {
           return cell;
         }));
       });
-      return rows;
+      return { name: sheet.name, rows };
     });
-    // Report exports put summary sheets first; choose the worksheet that most
-    // closely resembles an order table instead of blindly reading worksheet 1.
-    const scoreSheet = (rows) => rows.slice(0, 15).reduce((best, row) => {
-      const score = new Set(row.map(normalizeHeader).flatMap((header) =>
-        Object.entries(aliases).filter(([, names]) => names.includes(header)).map(([field]) => field)
-      )).size;
-      return Math.max(best, score);
-    }, 0);
-    return sheets.reduce((best, rows) => scoreSheet(rows) > scoreSheet(best) ? rows : best, sheets[0]);
+    // Prefer the strongest order-header match. When sheets tie, prefer an
+    // order-named sheet, then the one with more non-empty data rows.
+    const scoreSheet = ({ rows, name }) => {
+      let best = { headerScore: 0, dataRows: 0, orderName: false };
+      for (let index = 0; index < Math.min(rows.length - 1, 15); index += 1) {
+        const headerScore = new Set(rows[index].map(normalizeHeader).flatMap((header) =>
+          Object.entries(aliases).filter(([, names]) => names.includes(header)).map(([field]) => field)
+        )).size;
+        const dataRows = rows.slice(index + 1)
+          .filter((row) => row.some((value) => String(value ?? "").trim() !== "")).length;
+        const orderName = /order|job/i.test(name);
+        if (headerScore > best.headerScore ||
+            (headerScore === best.headerScore && orderName && !best.orderName) ||
+            (headerScore === best.headerScore && orderName === best.orderName &&
+              dataRows > best.dataRows)) {
+          best = { headerScore, dataRows, orderName };
+        }
+      }
+      return best;
+    };
+    const selected = sheets.reduce((best, candidate) => {
+      const score = scoreSheet(candidate);
+      const bestScore = scoreSheet(best);
+      return score.headerScore > bestScore.headerScore ||
+        (score.headerScore === bestScore.headerScore && score.orderName && !bestScore.orderName) ||
+        (score.headerScore === bestScore.headerScore && score.orderName === bestScore.orderName &&
+          score.dataRows > bestScore.dataRows) ? candidate : best;
+    });
+    return selected.rows;
   } catch (error) {
     if (error.status) throw error;
     throw fail(400, "The Excel file could not be read. Please use a valid .xlsx workbook.");
@@ -197,7 +219,7 @@ function countRecords(preview) {
   return preview;
 }
 
-export function validateImportRows(rawRows, filename = "import.csv", mapping = {}) {
+export function validateImportRows(rawRows, filename = "import.csv") {
   if (rawRows.length < 2) throw fail(400, "The file must contain a header row and at least one order record.");
   let headerRowIndex = -1;
   let selectedHeaders = [];
@@ -225,68 +247,27 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
     }));
   }
 
-  const requiresManualMapping = highestScore === 0;
-  const manualFields = new Set();
-  const candidates = Object.fromEntries(Object.entries(aliases).map(([field, names]) => [
-    field,
-    (() => {
-      const matches = selectedHeaders.filter((header) => names.includes(header.normalized));
-      if (requiresManualMapping || (field === "orderNumber" && matches.length === 0)) {
-        manualFields.add(field);
-        return selectedHeaders.filter((header) => header.label);
-      }
-      return matches;
-    })()
-  ]));
   const indexes = {};
-  const mappingOptions = [];
-  for (const [field, options] of Object.entries(candidates)) {
-    if (manualFields.has(field)) {
-      if (!Object.prototype.hasOwnProperty.call(mapping, field)) {
-        mappingOptions.push({
-          field,
-          label: fieldLabels[field],
-          manual: true,
-          candidates: options.map(({ index, label }) => ({
-            index,
-            header: label || `Column ${index + 1}`,
-            samples: rawRows.slice(headerRowIndex + 1, headerRowIndex + 4)
-              .map((row) => String(row[index] ?? "").trim()).filter(Boolean)
-          }))
-        });
-        continue;
-      }
-      const selectedIndex = mapping[field] === null ? null : Number(mapping[field]);
-      if (selectedIndex !== null && !options.some((option) => option.index === selectedIndex)) {
-        throw fail(400, `Choose one of the detected columns for ${fieldLabels[field]}.`);
-      }
-      if (selectedIndex !== null) indexes[field] = selectedIndex;
-      continue;
+  const headerWarnings = [];
+  const sampleRows = rawRows.slice(headerRowIndex + 1)
+    .filter((row) => row.some((value) => String(value ?? "").trim() !== ""));
+  for (const [field, names] of Object.entries(aliases)) {
+    const matches = selectedHeaders.filter((header) => names.includes(header.normalized));
+    if (!matches.length) continue;
+    matches.sort((left, right) => {
+      const leftValues = sampleRows.filter((row) => String(row[left.index] ?? "").trim() !== "").length;
+      const rightValues = sampleRows.filter((row) => String(row[right.index] ?? "").trim() !== "").length;
+      return rightValues - leftValues ||
+        names.indexOf(left.normalized) - names.indexOf(right.normalized) ||
+        left.index - right.index;
+    });
+    indexes[field] = matches[0].index;
+    if (matches.length > 1) {
+      const ignored = matches.slice(1).map(({ label }) => `"${label || "unnamed column"}"`).join(", ");
+      headerWarnings.push(
+        `Multiple columns matched ${fieldLabels[field] || "Customer"}; using "${matches[0].label}". Ignored: ${ignored}.`
+      );
     }
-    if (!options.length) continue;
-    if (options.length === 1) {
-      indexes[field] = options[0].index;
-      continue;
-    }
-    if (!Object.prototype.hasOwnProperty.call(mapping, field)) {
-      mappingOptions.push({
-        field,
-        label: fieldLabels[field],
-        manual: requiresManualMapping,
-        candidates: options.map(({ index, label }) => ({
-          index,
-          header: label || `Column ${index + 1}`,
-          samples: rawRows.slice(headerRowIndex + 1, headerRowIndex + 4)
-            .map((row) => String(row[index] ?? "").trim()).filter(Boolean)
-        }))
-      });
-      continue;
-    }
-    const selectedIndex = mapping[field] === null ? null : Number(mapping[field]);
-    if (selectedIndex !== null && !options.some((option) => option.index === selectedIndex)) {
-      throw fail(400, `Choose one of the detected columns for ${fieldLabels[field]}.`);
-    }
-    if (selectedIndex !== null) indexes[field] = selectedIndex;
   }
 
   const base = {
@@ -296,11 +277,11 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
     detectedColumns: Object.fromEntries(Object.entries(indexes).map(([field, index]) => [
       field, selectedHeaders[index]?.label || `Column ${index + 1}`
     ])),
-    mappingRequired: mappingOptions.length > 0,
-    mappingOptions,
+    mappingRequired: false,
+    mappingOptions: [],
+    headerWarnings,
     records: []
   };
-  if (mappingOptions.length) return { ...base, validCount: 0, rejectedCount: 0 };
 
   const dataRows = rawRows.slice(headerRowIndex + 1)
     .map((cells, offset) => ({ cells, rowNumber: headerRowIndex + offset + 2 }))
@@ -325,7 +306,9 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
     const amountText = indexes.amount === undefined ? "" : String(cells[indexes.amount] ?? "").trim();
     const errors = [];
     const warnings = [];
-    if (!orderNumber) errors.push("Order ID is required; no ID was generated.");
+    if (indexes.orderNumber === undefined) {
+      errors.push("Order ID column was not recognized. Use Order Number, Order ID, Reference, or Job Order ID.");
+    } else if (!orderNumber) errors.push("Order ID is required; no ID was generated.");
     else if (orderNumber.length > 120) errors.push("Order ID must be at most 120 characters.");
     if (!orderDate) errors.push("Order Date is not a valid date.");
     if (serviceName.length > 160) errors.push("Service must be at most 160 characters.");
@@ -349,7 +332,7 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
       serviceName, status, amount, errors, warnings, source: "Imported"
     };
   });
-  return countRecords({ ...base, mappingRequired: false, records });
+  return countRecords({ ...base, records });
 }
 
 export function markExistingOrderIds(preview, existingIds) {
@@ -429,6 +412,7 @@ export async function confirmReportImport(buffer, filename, adminId, previewToke
     duplicates: duplicateCount,
     rejected: preview.records.filter((record) => record.errors.length && !duplicateRecord(record)).length,
     records: valid,
-    errors: preview.records.filter((record) => record.errors.length).map(({ rowNumber, errors }) => ({ rowNumber, errors }))
+    errors: preview.records.filter((record) => record.errors.length).map(({ rowNumber, errors }) => ({ rowNumber, errors })),
+    warnings: preview.headerWarnings || []
   };
 }
