@@ -143,6 +143,16 @@ function normalizeDate(value) {
   return "";
 }
 
+function excelCellValue(value) {
+  if (!value || typeof value !== "object" || value instanceof Date) return value;
+  if (Array.isArray(value.richText)) {
+    return value.richText.map((part) => String(part.text ?? "")).join("");
+  }
+  if (typeof value.text === "string") return value.text;
+  if (Object.prototype.hasOwnProperty.call(value, "result")) return excelCellValue(value.result);
+  return value;
+}
+
 export async function extractRows(buffer, filename) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw fail(400, "Choose a non-empty import file.");
   if (buffer.length > MAX_FILE_BYTES) throw fail(413, "Import files must be 5 MB or smaller.");
@@ -162,11 +172,7 @@ export async function extractRows(buffer, filename) {
       }
       const rows = [];
       sheet.eachRow({ includeEmpty: true }, (row) => {
-        rows.push(row.values.slice(1).map((cell) => {
-          if (cell && typeof cell === "object" && "text" in cell) return cell.text;
-          if (cell && typeof cell === "object" && "result" in cell) return cell.result;
-          return cell;
-        }));
+        rows.push(row.values.slice(1).map(excelCellValue));
       });
       return { name: sheet.name, rows };
     });
