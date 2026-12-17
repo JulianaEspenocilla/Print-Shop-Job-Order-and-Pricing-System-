@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import ExcelJS from "exceljs";
 import { createExcelReport, createPdfReport } from "../src/services/reportExportService.js";
 
@@ -15,7 +16,7 @@ test("CSV parser handles quoted commas and escaped quotes", () => {
   ]);
 });
 
-test("import validation accepts flexible columns and rejects invalid and duplicate IDs", () => {
+test("import validation recognizes flexible columns and resolves duplicate headers automatically", () => {
   const preview = imports.validateImportRows([
     ["Order ID", "Order Date", "Service", "Status", "Amount"],
     ["EXT-1", "2026-05-01", "Flyers", "Completed", "125.50"],
@@ -35,13 +36,10 @@ test("import validation accepts flexible columns and rejects invalid and duplica
     ["Order ID", "order id", "Order Date", "Service", "Status"],
     ["A", "B", "2026-01-01", "Flyers", "Pending"]
   ]);
-  assert.equal(ambiguous.mappingRequired, true);
-  assert.equal(ambiguous.mappingOptions[0].field, "orderNumber");
-  const chosen = imports.validateImportRows([
-    ["Order ID", "order id", "Order Date", "Service", "Status"],
-    ["A", "B", "2026-01-01", "Flyers", "Pending"]
-  ], "orders.csv", { orderNumber: 1 });
-  assert.equal(chosen.records[0].orderNumber, "B");
+  assert.equal(ambiguous.mappingRequired, false);
+  assert.equal(ambiguous.validCount, 1);
+  assert.equal(ambiguous.records[0].orderNumber, "A");
+  assert.match(ambiguous.headerWarnings.join(" "), /Multiple columns matched Order ID/);
 });
 
 test("import validation permits optional columns, skips empty rows, and defaults missing IDs and dates", () => {
@@ -61,46 +59,86 @@ test("import validation permits optional columns, skips empty rows, and defaults
   assert.equal(preview.records[0].orderDateDefaulted, true);
 });
 
-test("unrecognized headers request manual mapping instead of silently misreading columns", () => {
+test("unrecognized headers are rejected with a useful reason and never request manual mapping", () => {
   const rows = [
-    ["Reference Code", "When Placed", "Description", "Stage", "Cost"],
+    ["Invoice #", "When Placed", "Description", "Stage", "Cost"],
     ["NEW-1", "2026-12-01", "Flyers", "Pending", "35.00"]
   ];
-  const pending = imports.validateImportRows(rows, "custom.csv");
-  assert.equal(pending.mappingRequired, true);
-  const mapping = Object.fromEntries(pending.mappingOptions.map((option) => [
-    option.field, option.candidates.find((candidate) => candidate.header === ({
-      orderNumber: "Reference Code", orderDate: "When Placed", serviceName: "Description",
-      status: "Stage", amount: "Cost"
-    })[option.field])?.index ?? null
-  ]));
-  const mapped = imports.validateImportRows(rows, "custom.csv", mapping);
-  assert.equal(mapped.validCount, 1);
-  assert.equal(mapped.records[0].orderNumber, "NEW-1");
-  assert.equal(mapped.records[0].amount, 35);
+  const result = imports.validateImportRows(rows, "custom.csv");
+  assert.equal(result.mappingRequired, false);
+  assert.equal(result.validCount, 0);
+  assert.match(result.records[0].errors.join(" "), /Order ID column was not recognized/);
 });
 
-test("unrecognized Order ID header can be mapped when other columns are detected", () => {
+test("the supplied Jushera template headings are recognized without mapping", () => {
   const rows = [
-    ["Invoice #", "Order Date", "Service", "Status"],
-    ["NEW-2", "2026-12-02", "Cards", "Pending"]
+    ["JUSHERA PRINT SHOP"],
+    ["ORDER REPORT"],
+    [],
+    ["Order Number", "Order Date", "Customer Name", "Service", "Status", "Amount"],
+    ["JPS-301", "2026-12-12", "A Customer", "Flyers", "Completed", "125.50"]
   ];
-  const pending = imports.validateImportRows(rows, "custom.csv");
-  assert.equal(pending.mappingRequired, true);
-  assert.deepEqual(pending.mappingOptions.map((option) => option.field), ["orderNumber"]);
-  const mapped = imports.validateImportRows(rows, "custom.csv", { orderNumber: 0 });
-  assert.equal(mapped.validCount, 1);
-  assert.equal(mapped.records[0].orderNumber, "NEW-2");
+  const parsed = imports.validateImportRows(rows, "jushera-template.csv");
+  assert.equal(parsed.mappingRequired, false);
+  assert.equal(parsed.validCount, 1);
+  assert.deepEqual(parsed.detectedColumns, {
+    orderNumber: "Order Number",
+    orderDate: "Order Date",
+    customerName: "Customer Name",
+    serviceName: "Service",
+    status: "Status",
+    amount: "Amount"
+  });
+  assert.equal(parsed.records[0].orderNumber, "JPS-301");
+  assert.equal(parsed.records[0].amount, 125.5);
 });
 
-test("xlsx parser reads the first worksheet and rejects unsupported file extensions", async () => {
+test("common Order ID, date, service, status, amount, and customer aliases auto-detect", () => {
+  const rows = [
+    ["Job Order ID", "Created Date", "Client", "Product", "Order Status", "Total"],
+    ["NEW-2", "2026-12-02", "A Client", "Cards", "Approved", "75.00"]
+  ];
+  const parsed = imports.validateImportRows(rows, "custom.csv");
+  assert.equal(parsed.mappingRequired, false);
+  assert.equal(parsed.validCount, 1);
+  assert.equal(parsed.records[0].orderNumber, "NEW-2");
+  assert.equal(parsed.records[0].serviceName, "Cards");
+  assert.equal(parsed.records[0].status, "Approved");
+  assert.equal(parsed.records[0].amount, 75);
+});
+
+test("Reports import UI has no mapping, preview, or confirmation interface", async () => {
+  const html = await readFile(new URL("../public/reports.html", import.meta.url), "utf8");
+  const script = await readFile(new URL("../public/reports.js", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /Map order columns|columnMappingDialog|Preview File|Confirm Import/);
+  assert.doesNotMatch(script, /requestColumnMapping|applyMappingButton|cancelMappingButton/);
+  assert.match(script, /import\/preview/);
+  assert.match(script, /import\/confirm/);
+  assert.match(script, /temporaryOrders\.push\(\.\.\.result\.records\)/);
+});
+
+test("xlsx parser selects the order worksheet, detects the supplied template, and rejects unsupported files", async () => {
   const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet("Summary").addRows([
+    ["Order Number", "Amount"],
+    ["count", 1]
+  ]);
   const sheet = workbook.addWorksheet("Orders");
-  sheet.addRow(["Order ID", "Order Date", "Service", "Status"]);
-  sheet.addRow(["EXT-9", "2026-04-12", "Posters", "Approved"]);
+  sheet.addRows([
+    ["JUSHERA PRINT SHOP"],
+    ["Daily report"],
+    [],
+    ["Order Number", "Order Date", "Customer Name", "Service", "Status", "Amount"],
+    ["EXT-9", "2026-04-12", "A Customer", "Posters", "Approved", 90]
+  ]);
   const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
   const rows = await imports.extractRows(buffer, "orders.xlsx");
-  assert.deepEqual(rows[1], ["EXT-9", "2026-04-12", "Posters", "Approved"]);
+  const parsed = imports.validateImportRows(rows, "orders.xlsx");
+  assert.equal(parsed.mappingRequired, false);
+  assert.equal(parsed.validCount, 1);
+  assert.equal(parsed.records[0].orderNumber, "EXT-9");
+  assert.equal(parsed.detectedColumns.customerName, "Customer Name");
+  assert.equal(parsed.records[0].amount, 90);
   await assert.rejects(imports.extractRows(buffer, "orders.xls"), /Only \.xlsx and \.csv/);
   await assert.rejects(imports.extractRows(Buffer.alloc(0), "orders.csv"), /non-empty/);
   await assert.rejects(imports.extractRows(Buffer.from("not a workbook"), "broken.xlsx"), /valid \.xlsx archive/);
