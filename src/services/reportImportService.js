@@ -15,6 +15,11 @@ const aliases = {
   status: ["status", "order status"],
   amount: ["amount", "amount not payment revenue", "total", "grand total", "price", "selling price"]
 };
+const summaryAliases = {
+  period: ["period"],
+  orders: ["orders", "order count", "number of orders"],
+  successfulSales: ["successful sales", "successful sale", "sales"]
+};
 const fieldLabels = {
   orderNumber: "Order ID",
   orderDate: "Order Date",
@@ -140,6 +145,14 @@ function normalizeDate(value) {
       date.getUTCDate() === Number(dayText)
       ? date.toISOString().slice(0, 10) : "";
   }
+  const named = text.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (named) {
+    const date = new Date(`${named[1]} ${named[2]}, ${named[3]} UTC`);
+    return !Number.isNaN(date.getTime()) &&
+      date.toLocaleString("en-US", { month: "long", timeZone: "UTC" }).toLowerCase() === named[1].toLowerCase() &&
+      date.getUTCDate() === Number(named[2]) && date.getUTCFullYear() === Number(named[3])
+      ? date.toISOString().slice(0, 10) : "";
+  }
   return "";
 }
 
@@ -181,9 +194,13 @@ export async function extractRows(buffer, filename) {
     const scoreSheet = ({ rows, name }) => {
       let best = { headerScore: 0, dataRows: 0, orderName: false };
       for (let index = 0; index < Math.min(rows.length - 1, 15); index += 1) {
-        const headerScore = new Set(rows[index].map(normalizeHeader).flatMap((header) =>
-          Object.entries(aliases).filter(([, names]) => names.includes(header)).map(([field]) => field)
-        )).size;
+        const normalized = rows[index].map(normalizeHeader);
+        const headerScore = new Set([
+          ...normalized.flatMap((header) =>
+            Object.entries(aliases).filter(([, names]) => names.includes(header)).map(([field]) => field)),
+          ...normalized.flatMap((header) =>
+            Object.entries(summaryAliases).filter(([, names]) => names.includes(header)).map(([field]) => `summary:${field}`))
+        ]).size;
         const dataRows = rows.slice(index + 1)
           .filter((row) => row.some((value) => String(value ?? "").trim() !== "")).length;
         const orderName = /order|job/i.test(name);
@@ -234,9 +251,12 @@ export function validateImportRows(rawRows, filename = "import.csv") {
     const headers = rawRows[rowIndex].map((value, index) => ({
       index, label: String(value ?? "").trim(), normalized: normalizeHeader(value)
     }));
-    const score = new Set(headers.flatMap(({ normalized }) =>
-      Object.entries(aliases).filter(([, names]) => names.includes(normalized)).map(([field]) => field)
-    )).size;
+    const score = new Set([
+      ...headers.flatMap(({ normalized }) =>
+        Object.entries(aliases).filter(([, names]) => names.includes(normalized)).map(([field]) => field)),
+      ...headers.flatMap(({ normalized }) =>
+        Object.entries(summaryAliases).filter(([, names]) => names.includes(normalized)).map(([field]) => `summary:${field}`))
+    ]).size;
     if (score > highestScore) {
       highestScore = score;
       headerRowIndex = rowIndex;
@@ -251,6 +271,72 @@ export function validateImportRows(rawRows, filename = "import.csv") {
     selectedHeaders = rawRows[headerRowIndex].map((value, index) => ({
       index, label: String(value ?? "").trim(), normalized: normalizeHeader(value)
     }));
+  }
+
+  const summaryIndexes = {};
+  for (const [field, names] of Object.entries(summaryAliases)) {
+    const match = selectedHeaders.find((header) => names.includes(header.normalized));
+    if (match) summaryIndexes[field] = match.index;
+  }
+  if (summaryIndexes.period !== undefined && summaryIndexes.orders !== undefined &&
+      summaryIndexes.successfulSales !== undefined &&
+      !selectedHeaders.some((header) => aliases.orderNumber.includes(header.normalized))) {
+    const summaryRows = [];
+    const errors = [];
+    const dataRows = rawRows.slice(headerRowIndex + 1)
+      .map((cells, offset) => ({ cells, rowNumber: headerRowIndex + offset + 2 }))
+      .filter(({ cells }) => cells.some((value) => String(value ?? "").trim() !== ""));
+    if (dataRows.length > MAX_ROWS) {
+      throw fail(413, `Import files may contain at most ${MAX_ROWS} non-empty data rows.`);
+    }
+    let skippedTotal = false;
+    for (const { cells, rowNumber } of dataRows) {
+      const periodText = String(cells[summaryIndexes.period] ?? "").trim();
+      if (normalizeHeader(periodText) === "total") {
+        skippedTotal = true;
+        continue;
+      }
+      const period = normalizeDate(cells[summaryIndexes.period]);
+      const ordersText = String(cells[summaryIndexes.orders] ?? "").replace(/,/g, "").trim();
+      const salesText = String(cells[summaryIndexes.successfulSales] ?? "")
+        .replace(/,/g, "").replace(/[^0-9.-]/g, "").trim();
+      const orders = Number(ordersText);
+      const successfulSales = Number(salesText);
+      const rowErrors = [];
+      if (!period) rowErrors.push("Period must contain a valid date.");
+      if (!ordersText || !Number.isSafeInteger(orders) || orders < 0) {
+        rowErrors.push("Orders must be a non-negative whole number.");
+      }
+      if (!salesText || !Number.isFinite(successfulSales) || successfulSales < 0) {
+        rowErrors.push("Successful Sales must be a valid non-negative amount.");
+      }
+      if (rowErrors.length) {
+        errors.push({ rowNumber, errors: rowErrors });
+        continue;
+      }
+      summaryRows.push({ period, orderCount: orders, successfulSales });
+    }
+    return {
+      previewId: randomUUID(),
+      filename: String(filename).slice(0, 255),
+      headerRow: headerRowIndex + 1,
+      importType: "sales-summary",
+      detectedColumns: {
+        period: selectedHeaders[summaryIndexes.period].label,
+        orders: selectedHeaders[summaryIndexes.orders].label,
+        successfulSales: selectedHeaders[summaryIndexes.successfulSales].label
+      },
+      mappingRequired: false,
+      mappingOptions: [],
+      headerWarnings: [],
+      records: [],
+      summaryRows,
+      validCount: summaryRows.length,
+      validOrderCount: summaryRows.reduce((sum, row) => sum + row.orderCount, 0),
+      rejectedCount: errors.length,
+      errors,
+      warnings: skippedTotal ? ["The TOTAL summary row was skipped."] : []
+    };
   }
 
   const indexes = {};
@@ -367,6 +453,7 @@ function mappingFingerprint(mapping, temporaryOrderIds) {
 export async function inspectReportImport(buffer, filename, mapping = {}, temporaryOrderIds = []) {
   const preview = validateImportRows(await extractRows(buffer, filename), filename, mapping);
   if (preview.mappingRequired) return preview;
+  if (preview.importType === "sales-summary") return preview;
   const ids = preview.records.filter((record) => record.orderNumber).map((record) => record.orderNumber);
   if (ids.length) {
     const actual = await all(
@@ -410,6 +497,20 @@ export async function confirmReportImport(buffer, filename, adminId, previewToke
     throw fail(409, "Preview is missing, expired, or does not match this file and column selection. Preview the file again before confirming.");
   }
   const preview = await inspectReportImport(buffer, filename, mapping, temporaryOrderIds);
+  if (preview.importType === "sales-summary") {
+    pendingPreviews.delete(String(previewToken));
+    return {
+      importType: "sales-summary",
+      imported: preview.summaryRows.length,
+      importedOrders: preview.validOrderCount,
+      importedSales: Math.round(preview.summaryRows.reduce((sum, row) => sum + row.successfulSales, 0) * 100) / 100,
+      duplicates: 0,
+      rejected: preview.rejectedCount,
+      summaryRows: preview.summaryRows,
+      errors: preview.errors,
+      warnings: preview.warnings
+    };
+  }
   const valid = preview.records.filter((record) => record.errors.length === 0);
   pendingPreviews.delete(String(previewToken));
   const duplicateCount = preview.records.filter(duplicateRecord).length;

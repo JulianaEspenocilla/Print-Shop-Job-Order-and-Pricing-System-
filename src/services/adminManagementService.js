@@ -120,11 +120,11 @@ export function combineReportData({ period, from, to, summary, orderGroups, sale
   const normalizePeriod = (value) => value instanceof Date ? value.toISOString().slice(0, 10) : String(value);
   const normalizedSalesGroups = salesGroups.map((row) => ({ ...row, period: normalizePeriod(row.period) }));
   const mergedPeriods = new Map(orderGroups.map((row) => [normalizePeriod(row.period), {
-    period: normalizePeriod(row.period), order_count: Number(row.order_count), imported_count: 0
+    period: normalizePeriod(row.period), order_count: Number(row.order_count), imported_count: 0, imported_sales: 0
   }]));
   for (const row of importedRows) {
     const key = periodForDate(row.order_date);
-    const group = mergedPeriods.get(key) || { period: key, order_count: 0, imported_count: 0 };
+    const group = mergedPeriods.get(key) || { period: key, order_count: 0, imported_count: 0, imported_sales: 0 };
     group.order_count += 1;
     group.imported_count += 1;
     mergedPeriods.set(key, group);
@@ -143,6 +143,7 @@ export function combineReportData({ period, from, to, summary, orderGroups, sale
   const importedCancelled = importedStatusCounts.get("Cancelled") || 0;
   const normalizedSummary = Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value || 0)]));
   normalizedSummary.imported_orders = importedRows.length;
+  normalizedSummary.imported_summary_sales = 0;
   normalizedSummary.total_orders += importedRows.length;
   normalizedSummary.completed_orders += importedCompleted;
   normalizedSummary.cancelled_orders += importedCancelled;
@@ -163,9 +164,12 @@ export function combineReportData({ period, from, to, summary, orderGroups, sale
   };
 }
 
-export function mergeTemporaryReportOrders(report, temporaryOrders = []) {
+export function mergeTemporaryReportOrders(report, temporaryOrders = [], temporarySummaryRows = []) {
   if (!Array.isArray(temporaryOrders) || temporaryOrders.length > 1000) {
     throw fail(400, "Temporary report data must contain no more than 1,000 records.");
+  }
+  if (!Array.isArray(temporarySummaryRows) || temporarySummaryRows.length > 1000) {
+    throw fail(400, "Temporary report summary data must contain no more than 1,000 rows.");
   }
   const from = report.filters?.from || null;
   const to = report.filters?.to || null;
@@ -191,6 +195,18 @@ export function mergeTemporaryReportOrders(report, temporaryOrders = []) {
     }
     return { ...row, orderNumber, orderDate, serviceName, status, amount, source: "Imported" };
   }).filter((row) => (!from || row.orderDate >= from) && (!to || row.orderDate <= to));
+  const summaryRows = temporarySummaryRows.map((row) => {
+    const period = String(row?.period ?? "").slice(0, 10);
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(period) ? new Date(`${period}T00:00:00Z`) : null;
+    const orderCount = Number(row?.orderCount);
+    const successfulSales = Number(row?.successfulSales);
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== period ||
+        !Number.isSafeInteger(orderCount) || orderCount < 0 ||
+        !Number.isFinite(successfulSales) || successfulSales < 0 || successfulSales > 9999999999.99) {
+      throw fail(400, "Temporary imported report summary contains an invalid period, order count, or sales amount.");
+    }
+    return { period, orderCount, successfulSales };
+  }).filter((row) => (!from || row.period >= from) && (!to || row.period <= to));
 
   const existingIds = new Set(report.orderRecords.map((row) => String(row.order_number).toLowerCase()));
   const seen = new Set();
@@ -214,7 +230,9 @@ export function mergeTemporaryReportOrders(report, temporaryOrders = []) {
     return `${parsed.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
   };
 
-  const groups = new Map(report.orderGroups.map((row) => [String(row.period), { ...row }]));
+  const groups = new Map(report.orderGroups.map((row) => [String(row.period), {
+    ...row, imported_sales: Number(row.imported_sales || 0)
+  }]));
   const statuses = new Map(report.statusGroups.map((row) => [row.status, Number(row.count)]));
   const services = new Map((report.serviceGroups || report.popularServices)
     .map((row) => [row.service_name, Number(row.order_count)]));
@@ -222,7 +240,7 @@ export function mergeTemporaryReportOrders(report, temporaryOrders = []) {
   let cancelled = 0;
   for (const row of rows) {
     const key = periodForDate(row.orderDate);
-    const group = groups.get(key) || { period: key, order_count: 0, imported_count: 0 };
+    const group = groups.get(key) || { period: key, order_count: 0, imported_count: 0, imported_sales: 0 };
     group.order_count = Number(group.order_count) + 1;
     group.imported_count = Number(group.imported_count || 0) + 1;
     groups.set(key, group);
@@ -230,6 +248,18 @@ export function mergeTemporaryReportOrders(report, temporaryOrders = []) {
     services.set(row.serviceName, (services.get(row.serviceName) || 0) + 1);
     if (row.status === "Completed") completed += 1;
     if (row.status === "Cancelled") cancelled += 1;
+  }
+  let importedSummaryOrderCount = 0;
+  let importedSummarySales = 0;
+  for (const row of summaryRows) {
+    const key = periodForDate(row.period);
+    const group = groups.get(key) || { period: key, order_count: 0, imported_count: 0, imported_sales: 0 };
+    group.order_count = Number(group.order_count) + row.orderCount;
+    group.imported_count = Number(group.imported_count || 0) + row.orderCount;
+    group.imported_sales = Math.round((Number(group.imported_sales || 0) + row.successfulSales) * 100) / 100;
+    groups.set(key, group);
+    importedSummaryOrderCount += row.orderCount;
+    importedSummarySales = Math.round((importedSummarySales + row.successfulSales) * 100) / 100;
   }
   const orderRecords = [
     ...report.orderRecords,
@@ -251,8 +281,9 @@ export function mergeTemporaryReportOrders(report, temporaryOrders = []) {
     ...report,
     summary: {
       ...report.summary,
-      total_orders: report.summary.total_orders + rows.length,
-      imported_orders: report.summary.imported_orders + rows.length,
+      total_orders: report.summary.total_orders + rows.length + importedSummaryOrderCount,
+      imported_orders: report.summary.imported_orders + rows.length + importedSummaryOrderCount,
+      imported_summary_sales: Number(report.summary.imported_summary_sales || 0) + importedSummarySales,
       completed_orders: report.summary.completed_orders + completed,
       cancelled_orders: report.summary.cancelled_orders + cancelled
     },
