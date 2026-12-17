@@ -1,8 +1,7 @@
 let currentReport;
-let selectedImportFile = null;
-let currentPreview = null;
 let temporaryOrders = [];
-let columnMapping = {};
+let importInProgress = false;
+let resolveColumnMapping;
 const byId = (id) => document.getElementById(id);
 const cell = (tag, text) => {
   const element = document.createElement(tag);
@@ -114,49 +113,58 @@ function temporaryIds() {
   return temporaryOrders.map((row) => row.orderNumber);
 }
 
-async function sendImport(path, previewToken = "") {
-  if (!selectedImportFile) throw new Error("Choose a CSV or XLSX file first.");
+async function sendImport(path, file, mapping = {}, previewToken = "") {
   await Admin.requireAdmin();
   return Admin.api(path, {
     method: "POST",
     headers: {
       "Content-Type": "application/octet-stream",
-      "X-File-Name": encodeURIComponent(selectedImportFile.name),
-      "X-Column-Mapping": JSON.stringify(columnMapping),
+      "X-File-Name": encodeURIComponent(file.name),
+      "X-Column-Mapping": JSON.stringify(mapping),
       "X-Temporary-Order-Ids": JSON.stringify(temporaryIds()),
       ...(previewToken ? { "X-Import-Preview-Token": previewToken } : {})
     },
-    body: await selectedImportFile.arrayBuffer()
+    body: await file.arrayBuffer()
   });
 }
 
-function renderMappingOptions(options) {
+function requestColumnMapping(options) {
   const host = byId("columnMappings");
   host.replaceChildren();
+  byId("mappingError").textContent = "";
   for (const option of options) {
     const label = document.createElement("label");
-    label.className = "block text-sm";
-    label.textContent = `Choose the ${option.label} column (duplicate headings found): `;
+    label.className = "block text-sm font-medium";
+    label.textContent = `${option.label}${option.field === "orderNumber" ? " (required)" : ""}`;
     const select = document.createElement("select");
-    select.className = "ml-2 rounded border p-2";
+    select.dataset.field = option.field;
+    select.className = "mt-1 block w-full rounded border p-2 font-normal";
+    if (option.manual) {
+      const prompt = document.createElement("option");
+      prompt.value = "";
+      prompt.textContent = "Choose a column";
+      select.append(prompt);
+    }
     for (const candidate of option.candidates) {
       const item = document.createElement("option");
       item.value = candidate.index;
-      item.textContent = `${candidate.header}${candidate.samples.length ? ` — ${candidate.samples.join(", ")}` : ""}`;
+      const samples = candidate.samples?.length ? ` — e.g. ${candidate.samples.join(", ")}` : "";
+      item.textContent = `${candidate.header}${samples}`;
       select.append(item);
     }
     const ignore = document.createElement("option");
     ignore.value = "";
-    ignore.textContent = "Ignore this field";
+    ignore.textContent = option.manual ? "Do not use this column" : "Ignore this field";
     select.append(ignore);
-    select.value = String(option.candidates[0].index);
-    select.addEventListener("change", () => {
-      columnMapping[option.field] = select.value === "" ? null : Number(select.value);
-    });
-    columnMapping[option.field] = Number(select.value);
+    if (!option.manual && option.candidates.length) {
+      select.value = String(option.candidates[0].index);
+    }
     label.append(select);
     host.append(label);
   }
+  const dialog = byId("columnMappingDialog");
+  dialog.showModal();
+  return new Promise((resolve) => { resolveColumnMapping = resolve; });
 }
 
 byId("filterForm").addEventListener("submit", loadReport);
@@ -164,91 +172,78 @@ byId("excelButton").addEventListener("click", () => downloadReport("xlsx"));
 byId("pdfButton").addEventListener("click", () => downloadReport("pdf"));
 byId("clearImportedButton").addEventListener("click", async () => {
   temporaryOrders = [];
-  currentPreview = null;
+  byId("clearImportedButton").hidden = true;
   byId("importMessage").textContent = "Temporary imported rows cleared.";
   await loadReport();
 });
-byId("importSectionButton").addEventListener("click", () => {
-  byId("importSection").scrollIntoView({ behavior: "smooth", block: "start" });
-  byId("importFile").focus({ preventScroll: true });
+byId("importButton").addEventListener("click", () => byId("importFile").click());
+byId("applyMappingButton").addEventListener("click", () => {
+  const mapping = {};
+  const selectors = byId("columnMappings").querySelectorAll("select");
+  for (const select of selectors) {
+    mapping[select.dataset.field] = select.value === "" ? null : Number(select.value);
+  }
+  const orderNumberSelect = byId("columnMappings").querySelector('[data-field="orderNumber"]');
+  if (orderNumberSelect && orderNumberSelect.value === "") {
+    byId("mappingError").textContent = "Select the column containing unique Order IDs to continue.";
+    return;
+  }
+  byId("columnMappingDialog").close();
+  resolveColumnMapping?.(mapping);
 });
-byId("importFile").addEventListener("change", (event) => {
-  selectedImportFile = event.target.files[0] || null;
-  currentPreview = null;
-  columnMapping = {};
-  byId("confirmImportButton").disabled = true;
-  byId("previewRows").replaceChildren();
-  byId("columnMappings").replaceChildren();
-  byId("previewSummary").textContent = "";
-  byId("selectedFileInfo").textContent = selectedImportFile
-    ? `${selectedImportFile.name} · ${(selectedImportFile.size / 1024).toFixed(1)} KB`
-    : "";
+byId("cancelMappingButton").addEventListener("click", () => {
+  byId("columnMappingDialog").close();
+  resolveColumnMapping?.(null);
 });
-byId("previewButton").addEventListener("click", async () => {
-  const confirmButton = byId("confirmImportButton");
-  confirmButton.disabled = true;
-  currentPreview = null;
-  byId("previewRows").replaceChildren();
-  byId("importMessage").textContent = "Reading and validating file…";
+byId("columnMappingDialog").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  byId("columnMappingDialog").close();
+  resolveColumnMapping?.(null);
+});
+byId("importFile").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+  if (importInProgress) return;
+  importInProgress = true;
+  byId("importButton").disabled = true;
+  byId("importMessage").textContent = `Reading ${file.name}…`;
   try {
-    currentPreview = await sendImport("/api/admin/reports/import/preview");
-    renderMappingOptions(currentPreview.mappingOptions || []);
-    if (currentPreview.mappingRequired) {
-      byId("previewSummary").textContent = "Choose which duplicate columns to use, then click Preview File again.";
-      byId("importMessage").textContent = "Some headings are repeated. No column data was discarded.";
-      return;
-    }
-    for (const row of currentPreview.records) {
-      const tr = document.createElement("tr");
-      const detail = [...row.errors, ...(row.warnings || [])].join(" · ") || "Valid";
-      const values = [row.rowNumber, row.orderNumber, row.orderDate, row.serviceName,
-        row.status, row.amount ?? "—", detail];
-      for (const value of values) {
-        const td = cell("td", String(value));
-        if (row.errors.length) td.classList.add("text-rose-700");
-        tr.append(td);
+    let mapping = {};
+    let preview = await sendImport("/api/admin/reports/import/preview", file, mapping);
+    if (preview.mappingRequired) {
+      mapping = await requestColumnMapping(preview.mappingOptions || []);
+      if (!mapping) {
+        byId("importMessage").textContent = "Import cancelled; no rows were added.";
+        return;
       }
-      byId("previewRows").append(tr);
+      preview = await sendImport("/api/admin/reports/import/preview", file, mapping);
     }
-    byId("previewSummary").textContent =
-      `${currentPreview.validCount} valid · ${currentPreview.rejectedCount} rejected · Nothing has been added yet.`;
-    confirmButton.disabled = currentPreview.validCount === 0;
-    byId("importMessage").textContent = "Review the rows and warnings, then confirm to add valid rows temporarily to this page.";
-  } catch (error) {
-    byId("importMessage").textContent = error.message;
-  }
-});
-byId("confirmImportButton").addEventListener("click", async () => {
-  if (!currentPreview?.validCount) return;
-  if (!confirm(`Add ${currentPreview.validCount} valid records temporarily to Reports? They will not be saved to the database.`)) return;
-  byId("confirmImportButton").disabled = true;
-  byId("importMessage").textContent = "Adding report-only rows in temporary page memory…";
-  try {
-    const result = await sendImport("/api/admin/reports/import/confirm", currentPreview.previewToken);
+    if (!preview.previewToken) throw new Error("The file preview could not be confirmed. Please choose the file again.");
+    if (temporaryOrders.length + preview.validCount > 1000) {
+      throw new Error("This page can hold up to 1,000 temporary imported rows. Clear some imported data before continuing.");
+    }
+    const result = await sendImport(
+      "/api/admin/reports/import/confirm", file, mapping, preview.previewToken
+    );
     temporaryOrders.push(...result.records);
+    const importedLabel = `${result.imported} ${result.imported === 1 ? "record" : "records"} added`;
+    const duplicateLabel = `${result.duplicates} ${result.duplicates === 1 ? "duplicate" : "duplicates"} skipped`;
+    const rejectedLabel = `${result.rejected} invalid ${result.rejected === 1 ? "row" : "rows"} rejected`;
+    const existingIdsMessage = result.imported === 0 && result.duplicates > 0
+      ? " These Order IDs are already present in the system and were not counted again."
+      : "";
+    const outcome = result.imported > 0 ? "Import successful" : "Import processed";
     byId("importMessage").textContent =
-      `Import complete: ${result.imported} added temporarily, ${result.duplicates} duplicates, ${result.rejected} rejected. Refreshing or leaving this page clears temporary data.`;
-    byId("previewSummary").textContent = result.errors?.length
-      ? result.errors.map((row) => `Row ${row.rowNumber}: ${row.errors.join(" ")}`).join(" · ")
-      : `${result.imported} valid rows added to this page's report.`;
-    selectedImportFile = null;
-    currentPreview = null;
-    byId("importFile").value = "";
-    byId("selectedFileInfo").textContent = "";
-    await loadReport();
+      `${outcome}: ${importedLabel}, ${duplicateLabel}, ${rejectedLabel}.${existingIdsMessage}`;
+    byId("clearImportedButton").hidden = temporaryOrders.length === 0;
+    if (result.imported > 0) await loadReport();
   } catch (error) {
-    byId("confirmImportButton").disabled = false;
-    byId("importMessage").textContent = error.message;
+    byId("importMessage").textContent = `Import failed: ${error.message}`;
+  } finally {
+    importInProgress = false;
+    byId("importButton").disabled = false;
   }
-});
-byId("templateButton").addEventListener("click", () => {
-  const content = "Order Number,Date,Product,Order Status,Total\r\nEXT-1001,2026-01-15,Flyers,Completed,125.00\r\n";
-  const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "jushera-report-import-template.csv";
-  link.click();
-  URL.revokeObjectURL(url);
 });
 byId("logoutButton").addEventListener("click", Admin.logout);
 loadReport();
