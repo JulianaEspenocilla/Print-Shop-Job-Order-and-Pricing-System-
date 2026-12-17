@@ -93,6 +93,84 @@ test("the supplied Jushera template headings are recognized without mapping", ()
   assert.equal(parsed.records[0].amount, 125.5);
 });
 
+test("sales report summary Excel and CSV formats import period totals without order identifiers", async () => {
+  const sourceRows = [
+    ["Period", "Orders", "Successful Sales"],
+    ["December 13, 2026", 41, 803.00],
+    ["December 14, 2026", 5, 51.00],
+    ["December 15, 2026", 1, 50.00],
+    ["December 16, 2026", 3, 906.62],
+    ["TOTAL", 50, 1810.62]
+  ];
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet("Sales Report Summary").addRows(sourceRows);
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+  const parsedXlsx = imports.validateImportRows(
+    await imports.extractRows(bytes, "Jushera_Sales_Report_2026-12.xlsx"),
+    "Jushera_Sales_Report_2026-12.xlsx"
+  );
+  assert.equal(parsedXlsx.importType, "sales-summary");
+  assert.deepEqual(parsedXlsx.detectedColumns, {
+    period: "Period",
+    orders: "Orders",
+    successfulSales: "Successful Sales"
+  });
+  assert.equal(parsedXlsx.validCount, 4);
+  assert.equal(parsedXlsx.validOrderCount, 50);
+  assert.equal(parsedXlsx.rejectedCount, 0);
+  assert.deepEqual(parsedXlsx.summaryRows[0], {
+    period: "2026-12-13", orderCount: 41, successfulSales: 803
+  });
+  assert.equal(parsedXlsx.summaryRows[3].successfulSales, 906.62);
+  assert.match(parsedXlsx.warnings.join(" "), /TOTAL summary row was skipped/);
+
+  const csv = Buffer.from(sourceRows.map((row) =>
+    row.map((value) => {
+      const text = String(value);
+      return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    }).join(",")
+  ).join("\r\n"));
+  const parsedCsv = imports.validateImportRows(
+    await imports.extractRows(csv, "sales-summary.csv"), "sales-summary.csv"
+  );
+  assert.equal(parsedCsv.importType, "sales-summary");
+  assert.equal(parsedCsv.validOrderCount, 50);
+  assert.equal(parsedCsv.summaryRows.length, 4);
+});
+
+test("sales-summary preview and confirmation remain display-only and perform no database access", async () => {
+  const originalAll = db.all;
+  const originalRun = db.run;
+  let databaseCalls = 0;
+  db.all = (...args) => { databaseCalls += 1; args.at(-1)?.(new Error("Unexpected database read")); };
+  db.run = () => { databaseCalls += 1; throw new Error("Unexpected database write"); };
+  try {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet("Sales Report Summary").addRows([
+      ["Period", "Orders", "Successful Sales"],
+      ["December 13, 2026", 41, 803],
+      ["December 14, 2026", 5, 51],
+      ["December 15, 2026", 1, 50],
+      ["December 16, 2026", 3, 906.62],
+      ["TOTAL", 50, 1810.62]
+    ]);
+    const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+    const preview = await imports.createReportImportPreview(bytes, "Jushera_Sales_Report_2026-12.xlsx", 99);
+    assert.equal(preview.importType, "sales-summary");
+    assert.equal(preview.validOrderCount, 50);
+    const result = await imports.confirmReportImport(
+      bytes, "Jushera_Sales_Report_2026-12.xlsx", 99, preview.previewToken
+    );
+    assert.equal(result.importedOrders, 50);
+    assert.equal(result.importedSales, 1810.62);
+    assert.equal(result.summaryRows.length, 4);
+    assert.equal(databaseCalls, 0);
+  } finally {
+    db.all = originalAll;
+    db.run = originalRun;
+  }
+});
+
 test("common Order ID, date, service, status, amount, and customer aliases auto-detect", () => {
   const rows = [
     ["Job Order ID", "Created Date", "Client", "Product", "Order Status", "Total"],
@@ -304,6 +382,46 @@ test("temporary imports update order dashboard sections while preserving paid or
   assert.equal(report.statusGroups.find((row) => row.status === "Completed").count, 13);
   assert.equal(report.statusGroups.find((row) => row.status === "Cancelled").count, 4);
   assert.equal(report.serviceGroups.find((row) => row.service_name === "Cards").order_count, 5);
+});
+
+test("temporary sales-summary data updates order periods but not statuses, services, or system revenue", () => {
+  const report = mergeTemporaryReportOrders({
+    ...reportFixture,
+    period: "daily",
+    filters: { from: "2026-12-01", to: "2026-12-31" },
+    summary: {
+      total_orders: 50, imported_orders: 0, completed_orders: 12,
+      cancelled_orders: 3, paid_orders: 17
+    },
+    actualSalesTotal: 4321,
+    orderGroups: [{ period: "2026-12-13", order_count: 50, imported_count: 0, imported_sales: 0 }],
+    salesGroups: [{ period: "2026-12-13", sales: 4321 }],
+    statusGroups: [{ status: "Completed", count: 12 }, { status: "Cancelled", count: 3 }],
+    serviceGroups: [{ service_name: "Flyers", order_count: 50 }],
+    popularServices: [{ service_name: "Flyers", order_count: 50 }],
+    orderRecords: []
+  }, [], [
+    { period: "2026-12-13", orderCount: 41, successfulSales: 803 },
+    { period: "2026-12-14", orderCount: 5, successfulSales: 51 },
+    { period: "2026-12-15", orderCount: 1, successfulSales: 50 },
+    { period: "2026-12-16", orderCount: 3, successfulSales: 906.62 }
+  ]);
+
+  assert.equal(report.summary.total_orders, 100);
+  assert.equal(report.summary.imported_orders, 50);
+  assert.equal(report.summary.completed_orders, 12);
+  assert.equal(report.summary.cancelled_orders, 3);
+  assert.equal(report.summary.paid_orders, 17);
+  assert.equal(report.summary.imported_summary_sales, 1810.62);
+  assert.equal(report.actualSalesTotal, 4321);
+  assert.equal(report.salesGroups[0].sales, 4321);
+  assert.equal(report.orderGroups.find((row) => row.period === "2026-12-13").order_count, 91);
+  assert.equal(report.orderGroups.find((row) => row.period === "2026-12-13").imported_sales, 803);
+  assert.equal(report.orderGroups.find((row) => row.period === "2026-12-16").imported_count, 3);
+  assert.equal(report.statusGroups.find((row) => row.status === "Completed").count, 12);
+  assert.equal(report.statusGroups.find((row) => row.status === "Cancelled").count, 3);
+  assert.deepEqual(report.serviceGroups, [{ service_name: "Flyers", order_count: 50 }]);
+  assert.equal(report.orderRecords.length, 0);
 });
 
 test("Excel period labels and totals respect daily, weekly, monthly, and yearly grouping", async () => {
