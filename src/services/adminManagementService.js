@@ -109,6 +109,7 @@ export function combineReportData({ period, from, to, summary, orderGroups, sale
     const date = isoDate(dateValue);
     if (period === "daily") return date;
     const parsed = new Date(`${date}T00:00:00Z`);
+    if (period === "yearly") return date.slice(0, 4);
     if (period === "monthly") return date.slice(0, 7);
     const day = parsed.getUTCDay() || 7;
     parsed.setUTCDate(parsed.getUTCDate() + 4 - day);
@@ -203,6 +204,7 @@ export function mergeTemporaryReportOrders(report, temporaryOrders = []) {
 
   const periodForDate = (date) => {
     if (report.period === "daily") return date;
+    if (report.period === "yearly") return date.slice(0, 4);
     if (report.period === "monthly") return date.slice(0, 7);
     const parsed = new Date(`${date}T00:00:00Z`);
     const day = parsed.getUTCDay() || 7;
@@ -267,9 +269,10 @@ export async function getAdminReport({ period = "daily", from, to } = {}) {
   const periodExpression = {
     daily: "job_orders.created_at::date",
     weekly: `TO_CHAR(job_orders.created_at, 'IYYY-"W"IW')`,
-    monthly: "TO_CHAR(job_orders.created_at, 'YYYY-MM')"
+    monthly: "TO_CHAR(job_orders.created_at, 'YYYY-MM')",
+    yearly: "TO_CHAR(job_orders.created_at, 'YYYY')"
   }[period];
-  if (!periodExpression) throw fail(400, "Period must be daily, weekly, or monthly.");
+  if (!periodExpression) throw fail(400, "Period must be daily, weekly, monthly, or yearly.");
   for (const [label, date] of [["from", from], ["to", to]]) {
     if (date !== undefined && (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
         Number.isNaN(Date.parse(`${date}T00:00:00Z`)))) {

@@ -4,36 +4,9 @@ import PDFDocument from "pdfkit";
 const money = (value) => value === null || value === undefined ? "" :
   Number(value).toLocaleString("en-PH", { style: "currency", currency: "PHP" });
 
-function styleTable(sheet, startRow, headers, rows, widths, currencyColumns = []) {
-  const header = sheet.getRow(startRow);
-  headers.forEach((value, index) => { header.getCell(index + 1).value = value; });
-  header.height = 24;
-  header.eachCell((cell) => {
-    cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1D4ED8" } };
-    cell.alignment = { vertical: "middle", wrapText: true };
-    cell.border = { bottom: { style: "thin", color: { argb: "FF1E3A8A" } } };
-  });
-  rows.forEach((values, rowIndex) => {
-    const row = sheet.getRow(startRow + rowIndex + 1);
-    values.forEach((value, columnIndex) => { row.getCell(columnIndex + 1).value = value ?? ""; });
-    row.eachCell((cell, column) => {
-      cell.alignment = { vertical: "top", horizontal: currencyColumns.includes(column) || typeof cell.value === "number" ? "right" : "left" };
-      cell.border = {
-        bottom: { style: "hair", color: { argb: "FFD1D5DB" } },
-        left: { style: "hair", color: { argb: "FFE5E7EB" } },
-        right: { style: "hair", color: { argb: "FFE5E7EB" } }
-      };
-      if (rowIndex % 2 === 1) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
-      if (currencyColumns.includes(column)) cell.numFmt = '"₱"#,##0.00';
-    });
-  });
-  widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
-}
-
 function addSheetTitle(sheet, title, description, columns) {
   sheet.mergeCells(1, 1, 1, columns);
-  sheet.getCell(1, 1).value = "Jushera Print Shop";
+  sheet.getCell(1, 1).value = "JUSHERA PRINT SHOP";
   sheet.getCell(1, 1).font = { bold: true, size: 18, color: { argb: "FF1E3A8A" } };
   sheet.mergeCells(2, 1, 2, columns);
   sheet.getCell(2, 1).value = title;
@@ -47,49 +20,96 @@ export async function createExcelReport(report) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Jushera Print Shop";
   workbook.created = new Date();
-  const filters = `Period: ${report.period}; From: ${report.filters.from || "Any"}; To: ${report.filters.to || "Any"}`;
-  const summary = workbook.addWorksheet("Summary");
-  addSheetTitle(summary, "Filtered Report Summary", filters, 2);
-  styleTable(summary, 5, ["Metric", "Value"], [
-    ["Total orders", report.summary.total_orders],
-    ["Imported orders", report.summary.imported_orders],
-    ["Completed orders", report.summary.completed_orders],
-    ["Cancelled orders", report.summary.cancelled_orders],
-    ["Paid system orders", report.summary.paid_orders],
-    ["Successful system payment revenue", report.actualSalesTotal]
-  ], [42, 24], [2]);
-  summary.getCell("B11").numFmt = '"₱"#,##0.00';
-  for (const rowNumber of [6, 11]) {
-    summary.getRow(rowNumber).font = { bold: true };
-    summary.getRow(rowNumber).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } };
-  }
+  const sheet = workbook.addWorksheet("Sales Report Summary");
+  const groupName = { daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly" }[report.period] || report.period;
+  const description = `Grouping: ${groupName}  |  From: ${report.filters.from || "Any"}  |  To: ${report.filters.to || "Any"}`;
+  addSheetTitle(sheet, "SALES REPORT", description, 3);
 
-  const periods = workbook.addWorksheet("Orders by Period");
-  addSheetTitle(periods, "Orders and Successful System Sales by Period", filters, 4);
-  styleTable(periods, 5, ["Period", "Orders", "Imported", "Successful system sales"], report.orderGroups.map((row) => [
-    row.period, Number(row.order_count), Number(row.imported_count || 0),
-    Number(report.salesGroups.find((sale) => String(sale.period) === String(row.period))?.sales || 0)
-  ]), [22, 15, 15, 30], [4]);
+  const salesByPeriod = new Map(
+    (report.salesGroups || []).map((row) => [String(row.period), Number(row.sales || 0)])
+  );
+  const ordersByPeriod = new Map(
+    (report.orderGroups || []).map((row) => [String(row.period), Number(row.order_count || 0)])
+  );
+  const periods = [...new Set([...ordersByPeriod.keys(), ...salesByPeriod.keys()])]
+    .sort((a, b) => a.localeCompare(b));
+  const periodCell = (period) => {
+    if (report.period === "daily" && /^\d{4}-\d{2}-\d{2}$/.test(period)) {
+      return new Date(`${period}T00:00:00.000Z`);
+    }
+    if (report.period === "monthly" && /^\d{4}-\d{2}$/.test(period)) {
+      return new Date(`${period}-01T00:00:00.000Z`);
+    }
+    if (report.period === "weekly") {
+      const match = period.match(/^(\d{4})-W(\d{2})$/);
+      if (match) return `Week ${Number(match[2])}, ${match[1]}`;
+    }
+    return period;
+  };
+  const rows = periods.map((period) => [
+    periodCell(period),
+    ordersByPeriod.get(period) || 0,
+    salesByPeriod.get(period) || 0
+  ]);
+  const totalOrders = rows.reduce((total, row) => total + row[1], 0);
+  const totalSales = Math.round(rows.reduce((total, row) => total + row[2], 0) * 100) / 100;
 
-  const statuses = workbook.addWorksheet("Orders by Status");
-  addSheetTitle(statuses, "Orders by Status", filters, 2);
-  styleTable(statuses, 5, ["Status", "Orders"], report.statusGroups.map((row) => [row.status, Number(row.count)]), [30, 18]);
+  const headers = sheet.getRow(5);
+  ["Period", "Orders", "Successful Sales"].forEach((value, index) => {
+    headers.getCell(index + 1).value = value;
+  });
+  headers.height = 25;
+  headers.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1D4ED8" } };
+    cell.alignment = { vertical: "middle", horizontal: "left" };
+    cell.border = { bottom: { style: "medium", color: { argb: "FF1E3A8A" } } };
+  });
 
-  const services = workbook.addWorksheet("Popular Services");
-  addSheetTitle(services, "Most Requested Services", filters, 2);
-  styleTable(services, 5, ["Service", "Orders"], report.popularServices.map((row) => [row.service_name, Number(row.order_count)]), [40, 18]);
+  rows.forEach((values, index) => {
+    const row = sheet.getRow(index + 6);
+    values.forEach((value, column) => { row.getCell(column + 1).value = value; });
+    row.eachCell((cell, column) => {
+      cell.alignment = { vertical: "middle", horizontal: column === 1 ? "left" : "right" };
+      cell.border = {
+        bottom: { style: "thin", color: { argb: "FFD1D5DB" } },
+        left: { style: "hair", color: { argb: "FFE5E7EB" } },
+        right: { style: "hair", color: { argb: "FFE5E7EB" } }
+      };
+      if (index % 2 === 1) {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
+      }
+      if (column === 2) cell.numFmt = "#,##0";
+      if (column === 3) cell.numFmt = '"₱"#,##0.00';
+    });
+    if (report.period === "daily" && row.getCell(1).value instanceof Date) {
+      row.getCell(1).numFmt = "mmmm d, yyyy";
+    } else if (report.period === "monthly" && row.getCell(1).value instanceof Date) {
+      row.getCell(1).numFmt = "mmmm yyyy";
+    }
+  });
 
-  const orders = workbook.addWorksheet("Order Records");
-  addSheetTitle(orders, "Filtered Order Records", filters, 6);
-  styleTable(orders, 5, ["Order ID", "Order Date", "Service", "Status", "Source", "Amount (not payment revenue)"],
-    report.orderRecords.map((row) => [
-      row.order_number, new Date(`${String(row.order_date || "").slice(0, 10)}T00:00:00.000Z`), row.service_name, row.status,
-      row.source, row.amount === null || row.amount === undefined ? "" : Number(row.amount)
-    ]), [22, 16, 30, 24, 20, 32], [6]);
-  orders.getColumn(2).numFmt = "yyyy-mm-dd";
+  const totalRow = sheet.getRow(rows.length + 6);
+  totalRow.values = ["TOTAL", totalOrders, totalSales];
+  totalRow.height = 24;
+  totalRow.eachCell((cell, column) => {
+    cell.font = { bold: true, color: { argb: "FF0F172A" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } };
+    cell.alignment = { vertical: "middle", horizontal: column === 1 ? "left" : "right" };
+    cell.border = {
+      top: { style: "medium", color: { argb: "FF1D4ED8" } },
+      bottom: { style: "double", color: { argb: "FF1D4ED8" } }
+    };
+    if (column === 2) cell.numFmt = "#,##0";
+    if (column === 3) cell.numFmt = '"₱"#,##0.00';
+  });
+  sheet.getColumn(1).width = 30;
+  sheet.getColumn(2).width = 16;
+  sheet.getColumn(3).width = 24;
+  sheet.views = [{ state: "frozen", ySplit: 5 }];
+  sheet.autoFilter = { from: "A5", to: "C" + Math.max(5, rows.length + 5) };
   return workbook.xlsx.writeBuffer();
 }
-
 function pdfTable(doc, title, headers, rows, widths) {
   const margin = 40;
   const totalWidth = widths.reduce((sum, width) => sum + width, 0);
