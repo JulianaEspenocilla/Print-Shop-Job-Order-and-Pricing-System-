@@ -1,5 +1,7 @@
 let currentReport;
 let temporaryOrders = [];
+let temporarySummaryRows = [];
+const temporaryImportFingerprints = new Set();
 let importInProgress = false;
 const byId = (id) => document.getElementById(id);
 const cell = (tag, text) => {
@@ -20,9 +22,9 @@ async function loadReport(event) {
   try {
     await Admin.requireAdmin();
     const query = reportQuery();
-    currentReport = temporaryOrders.length
+    currentReport = temporaryOrders.length || temporarySummaryRows.length
       ? await Admin.api(`/api/admin/reports?${query}`, {
-        method: "POST", body: JSON.stringify({ temporaryOrders })
+        method: "POST", body: JSON.stringify({ temporaryOrders, temporarySummaryRows })
       })
       : await Admin.api(`/api/admin/reports?${query}`);
     for (const [id, key] of [
@@ -30,6 +32,7 @@ async function loadReport(event) {
       ["cancelled", "cancelled_orders"], ["paid", "paid_orders"],
       ["imported", "imported_orders"]
     ]) byId(id).textContent = currentReport.summary[key];
+    byId("importedSales").textContent = Admin.money(currentReport.summary.imported_summary_sales || 0);
 
     const sales = new Map(currentReport.salesGroups.map((row) => [String(row.period), Number(row.sales)]));
     const periods = byId("periodRows");
@@ -37,7 +40,9 @@ async function loadReport(event) {
     for (const row of currentReport.orderGroups) {
       const tr = document.createElement("tr");
       tr.append(cell("td", row.period), cell("td", String(row.order_count)),
-        cell("td", String(row.imported_count || 0)), cell("td", Admin.money(sales.get(String(row.period)) || 0)));
+        cell("td", String(row.imported_count || 0)),
+        cell("td", Admin.money(sales.get(String(row.period)) || 0)),
+        cell("td", Admin.money(row.imported_sales || 0)));
       periods.append(tr);
     }
     if (!currentReport.orderGroups.length) periods.append(cell("td", "No orders for this date range."));
@@ -67,9 +72,9 @@ async function loadReport(event) {
       records.append(tr);
     }
     if (!currentReport.orderRecords.length) records.append(cell("td", "No order records for this date range."));
-    byId("clearImportedButton").hidden = temporaryOrders.length === 0;
+    byId("clearImportedButton").hidden = temporaryOrders.length + temporarySummaryRows.length === 0;
     byId("message").textContent =
-      `Report loaded (${currentReport.period}). Actual successful-payment revenue: ${Admin.money(currentReport.actualSalesTotal)}. Temporary imported rows: ${temporaryOrders.length}.`;
+      `Report loaded (${currentReport.period}). Actual successful-payment revenue: ${Admin.money(currentReport.actualSalesTotal)}. Imported Report Data sales are shown separately.`;
   } catch (error) {
     byId("message").textContent = error.message;
   }
@@ -83,14 +88,14 @@ async function downloadReport(format) {
   try {
     await Admin.requireAdmin();
     const query = reportQuery();
-    const response = temporaryOrders.length
+    const response = temporaryOrders.length || temporarySummaryRows.length
       ? await fetch(`/api/admin/reports/export.${format}?${query}`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${localStorage.getItem("token") || ""}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ temporaryOrders })
+        body: JSON.stringify({ temporaryOrders, temporarySummaryRows })
       })
       : await fetch(`/api/admin/reports/export.${format}?${query}`, {
         headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` }
@@ -118,6 +123,12 @@ function temporaryIds() {
   return temporaryOrders.map((row) => row.orderNumber);
 }
 
+async function fileFingerprint(file) {
+  const bytes = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function sendImport(path, file, previewToken = "") {
   await Admin.requireAdmin();
   return Admin.api(path, {
@@ -137,6 +148,8 @@ byId("excelButton").addEventListener("click", () => downloadReport("xlsx"));
 byId("pdfButton").addEventListener("click", () => downloadReport("pdf"));
 byId("clearImportedButton").addEventListener("click", async () => {
   temporaryOrders = [];
+  temporarySummaryRows = [];
+  temporaryImportFingerprints.clear();
   byId("clearImportedButton").hidden = true;
   byId("importMessage").textContent = "Temporary imported rows cleared.";
   await loadReport();
@@ -151,13 +164,36 @@ byId("importFile").addEventListener("change", async (event) => {
   byId("importButton").disabled = true;
   byId("importMessage").textContent = `Reading ${file.name}…`;
   try {
+    const fingerprint = await fileFingerprint(file);
+    if (temporaryImportFingerprints.has(fingerprint)) {
+      byId("importMessage").textContent = "This exact file was already imported during this page session; it was skipped to prevent double-counting.";
+      return;
+    }
     const preview = await sendImport("/api/admin/reports/import/preview", file);
     if (!preview.previewToken) throw new Error("The file preview could not be confirmed. Please choose the file again.");
-    if (temporaryOrders.length + preview.validCount > 1000) {
+    if (preview.importType === "sales-summary" &&
+        temporarySummaryRows.length + preview.validCount > 1000) {
+      throw new Error("This page can hold up to 1,000 imported summary periods. Clear temporary imported data before continuing.");
+    }
+    if (preview.importType !== "sales-summary" && temporaryOrders.length + preview.validCount > 1000) {
       throw new Error("This page can hold up to 1,000 temporary imported rows. Clear some imported data before continuing.");
     }
     const result = await sendImport("/api/admin/reports/import/confirm", file, preview.previewToken);
+    if (result.importType === "sales-summary") {
+      temporarySummaryRows.push(...result.summaryRows);
+      if (result.summaryRows.length) temporaryImportFingerprints.add(fingerprint);
+      const summaryWarnings = (result.warnings || []).join(" ");
+      const rejected = result.rejected ? ` ${result.rejected} invalid rows rejected.` : "";
+      const rejectionDetails = (result.errors || []).slice(0, 2)
+        .map(({ rowNumber, errors }) => `Row ${rowNumber}: ${errors.join(", ")}`).join(" ");
+      byId("importMessage").textContent =
+        `Imported Report Data added: ${result.imported} period rows, ${result.importedOrders} orders, and ${Admin.money(result.importedSales)} imported sales. These sales are separate from actual successful-payment revenue.${rejected}${rejectionDetails ? ` ${rejectionDetails}` : ""}${summaryWarnings ? ` ${summaryWarnings}` : ""}`;
+      byId("clearImportedButton").hidden = temporaryOrders.length + temporarySummaryRows.length === 0;
+      if (result.summaryRows.length) await loadReport();
+      return;
+    }
     temporaryOrders.push(...result.records);
+    if (result.imported > 0) temporaryImportFingerprints.add(fingerprint);
     const importedLabel = `${result.imported} ${result.imported === 1 ? "record" : "records"} added`;
     const duplicateLabel = `${result.duplicates} ${result.duplicates === 1 ? "duplicate" : "duplicates"} skipped`;
     const rejectedLabel = `${result.rejected} invalid ${result.rejected === 1 ? "row" : "rows"} rejected`;
@@ -172,7 +208,7 @@ byId("importFile").addEventListener("change", async (event) => {
       ? ` Rejection details: ${reasons}${result.errors.length > 2 ? " Additional invalid rows were also rejected." : ""}` : "";
     byId("importMessage").textContent =
       `Import complete: ${importedLabel}, ${duplicateLabel}, ${rejectedLabel}.${duplicateMessage}${warningMessage}${reasonMessage}`;
-    byId("clearImportedButton").hidden = temporaryOrders.length === 0;
+    byId("clearImportedButton").hidden = temporaryOrders.length + temporarySummaryRows.length === 0;
     if (result.imported > 0) await loadReport();
   } catch (error) {
     byId("importMessage").textContent = `Import failed: ${error.message}`;

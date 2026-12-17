@@ -11,7 +11,7 @@
 <a class="rounded bg-blue-600 px-3 py-2" href="/reports.html">Reports</a><a class="rounded px-3 py-2 hover:bg-blue-600" href="/admin-settings.html">Settings</a>
 <button id="logoutButton" class="rounded bg-white/15 px-3 py-2">Log out</button></nav></div></header>
 <main class="mx-auto max-w-7xl px-5 py-8"><div class="mb-5 flex min-w-0 flex-wrap items-end justify-between gap-3"><div class="min-w-0"><h2 class="text-3xl font-bold">Reports &amp; records</h2>
-<p class="mt-1 text-slate-600">Order summaries combine system orders with clearly labeled report-only imports; revenue reflects successful system payments only.</p></div>
+<p class="mt-1 text-slate-600">Imported Report Data updates order summaries only. Actual successful-payment revenue remains based on system payments.</p></div>
 <div class="flex max-w-full flex-wrap gap-2"><button id="importButton" type="button" class="rounded-lg bg-violet-700 px-4 py-2 font-medium text-white hover:bg-violet-800">Import File</button><button id="excelButton" type="button" class="rounded-lg bg-emerald-700 px-4 py-2 font-medium text-white">Download Excel</button><button id="pdfButton" type="button" class="rounded-lg bg-rose-700 px-4 py-2 font-medium text-white">Download PDF</button></div></div>
 <input id="importFile" type="file" accept=".csv,.xlsx" hidden>
 <form id="filterForm" class="mb-5 flex flex-wrap items-end gap-3 rounded-xl bg-white p-4 shadow-sm">
@@ -22,14 +22,14 @@
 </form>
 <p id="message" class="mb-3 text-sm" role="status" aria-live="polite"></p>
 <div class="mb-4 flex flex-wrap items-center gap-3"><p id="importMessage" class="text-sm" role="status" aria-live="polite"></p><button id="clearImportedButton" type="button" hidden class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700">Clear Imported Data</button></div>
-<section class="mb-6 grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+<section class="mb-6 grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
 <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Orders</p><p id="orders" class="mt-2 text-3xl font-bold">—</p></article>
 <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Completed</p><p id="completed" class="mt-2 text-3xl font-bold text-emerald-700">—</p></article>
 <article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Cancelled</p><p id="cancelled" class="mt-2 text-3xl font-bold text-rose-700">—</p></article>
-<article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Paid system orders</p><p id="paid" class="mt-2 text-3xl font-bold text-blue-700">-</p></article><article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Imported report orders</p><p id="imported" class="mt-2 text-3xl font-bold text-violet-700">-</p></article></section>
+<article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Paid system orders</p><p id="paid" class="mt-2 text-3xl font-bold text-blue-700">-</p></article><article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Imported Report Data orders</p><p id="imported" class="mt-2 text-3xl font-bold text-violet-700">-</p></article><article class="rounded-xl bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">Imported Report Data sales</p><p id="importedSales" class="mt-2 text-2xl font-bold text-violet-700">₱0.00</p></article></section>
 <div class="grid min-w-0 gap-6 lg:grid-cols-2">
 <section class="min-w-0 rounded-xl bg-white p-5 shadow-sm"><h3 class="mb-3 text-xl font-semibold">Orders and successful sales by period</h3>
-<div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Period</th><th class="p-3">Orders</th><th class="p-3">Imported</th><th class="p-3">Successful system sales</th></tr></thead><tbody id="periodRows"></tbody></table></div></section>
+<div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Period</th><th class="p-3">Orders</th><th class="p-3">Imported Report Data Orders</th><th class="p-3">Actual successful system sales</th><th class="p-3">Imported Report Data Sales</th></tr></thead><tbody id="periodRows"></tbody></table></div></section>
 <section class="min-w-0 rounded-xl bg-white p-5 shadow-sm"><h3 class="mb-3 text-xl font-semibold">Orders by status</h3><div id="statuses" class="space-y-2"></div></section>
 <section class="min-w-0 rounded-xl bg-white p-5 shadow-sm lg:col-span-2"><h3 class="mb-3 text-xl font-semibold">Most requested services</h3><div class="overflow-x-auto">
 <table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Service</th><th class="p-3">Orders</th></tr></thead><tbody id="serviceRows"></tbody></table></div></section>
