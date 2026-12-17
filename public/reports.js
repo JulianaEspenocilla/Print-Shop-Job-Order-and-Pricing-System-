@@ -1,7 +1,6 @@
 let currentReport;
 let temporaryOrders = [];
 let importInProgress = false;
-let resolveColumnMapping;
 const byId = (id) => document.getElementById(id);
 const cell = (tag, text) => {
   const element = document.createElement(tag);
@@ -119,58 +118,18 @@ function temporaryIds() {
   return temporaryOrders.map((row) => row.orderNumber);
 }
 
-async function sendImport(path, file, mapping = {}, previewToken = "") {
+async function sendImport(path, file, previewToken = "") {
   await Admin.requireAdmin();
   return Admin.api(path, {
     method: "POST",
     headers: {
       "Content-Type": "application/octet-stream",
       "X-File-Name": encodeURIComponent(file.name),
-      "X-Column-Mapping": JSON.stringify(mapping),
       "X-Temporary-Order-Ids": JSON.stringify(temporaryIds()),
       ...(previewToken ? { "X-Import-Preview-Token": previewToken } : {})
     },
     body: await file.arrayBuffer()
   });
-}
-
-function requestColumnMapping(options) {
-  const host = byId("columnMappings");
-  host.replaceChildren();
-  byId("mappingError").textContent = "";
-  for (const option of options) {
-    const label = document.createElement("label");
-    label.className = "block text-sm font-medium";
-    label.textContent = `${option.label}${option.field === "orderNumber" ? " (required)" : ""}`;
-    const select = document.createElement("select");
-    select.dataset.field = option.field;
-    select.className = "mt-1 block w-full rounded border p-2 font-normal";
-    if (option.manual) {
-      const prompt = document.createElement("option");
-      prompt.value = "";
-      prompt.textContent = "Choose a column";
-      select.append(prompt);
-    }
-    for (const candidate of option.candidates) {
-      const item = document.createElement("option");
-      item.value = candidate.index;
-      const samples = candidate.samples?.length ? ` — e.g. ${candidate.samples.join(", ")}` : "";
-      item.textContent = `${candidate.header}${samples}`;
-      select.append(item);
-    }
-    const ignore = document.createElement("option");
-    ignore.value = "";
-    ignore.textContent = option.manual ? "Do not use this column" : "Ignore this field";
-    select.append(ignore);
-    if (!option.manual && option.candidates.length) {
-      select.value = String(option.candidates[0].index);
-    }
-    label.append(select);
-    host.append(label);
-  }
-  const dialog = byId("columnMappingDialog");
-  dialog.showModal();
-  return new Promise((resolve) => { resolveColumnMapping = resolve; });
 }
 
 byId("filterForm").addEventListener("submit", loadReport);
@@ -183,29 +142,6 @@ byId("clearImportedButton").addEventListener("click", async () => {
   await loadReport();
 });
 byId("importButton").addEventListener("click", () => byId("importFile").click());
-byId("applyMappingButton").addEventListener("click", () => {
-  const mapping = {};
-  const selectors = byId("columnMappings").querySelectorAll("select");
-  for (const select of selectors) {
-    mapping[select.dataset.field] = select.value === "" ? null : Number(select.value);
-  }
-  const orderNumberSelect = byId("columnMappings").querySelector('[data-field="orderNumber"]');
-  if (orderNumberSelect && orderNumberSelect.value === "") {
-    byId("mappingError").textContent = "Select the column containing unique Order IDs to continue.";
-    return;
-  }
-  byId("columnMappingDialog").close();
-  resolveColumnMapping?.(mapping);
-});
-byId("cancelMappingButton").addEventListener("click", () => {
-  byId("columnMappingDialog").close();
-  resolveColumnMapping?.(null);
-});
-byId("columnMappingDialog").addEventListener("cancel", (event) => {
-  event.preventDefault();
-  byId("columnMappingDialog").close();
-  resolveColumnMapping?.(null);
-});
 byId("importFile").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   if (!file) return;
@@ -215,33 +151,27 @@ byId("importFile").addEventListener("change", async (event) => {
   byId("importButton").disabled = true;
   byId("importMessage").textContent = `Reading ${file.name}…`;
   try {
-    let mapping = {};
-    let preview = await sendImport("/api/admin/reports/import/preview", file, mapping);
-    if (preview.mappingRequired) {
-      mapping = await requestColumnMapping(preview.mappingOptions || []);
-      if (!mapping) {
-        byId("importMessage").textContent = "Import cancelled; no rows were added.";
-        return;
-      }
-      preview = await sendImport("/api/admin/reports/import/preview", file, mapping);
-    }
+    const preview = await sendImport("/api/admin/reports/import/preview", file);
     if (!preview.previewToken) throw new Error("The file preview could not be confirmed. Please choose the file again.");
     if (temporaryOrders.length + preview.validCount > 1000) {
       throw new Error("This page can hold up to 1,000 temporary imported rows. Clear some imported data before continuing.");
     }
-    const result = await sendImport(
-      "/api/admin/reports/import/confirm", file, mapping, preview.previewToken
-    );
+    const result = await sendImport("/api/admin/reports/import/confirm", file, preview.previewToken);
     temporaryOrders.push(...result.records);
     const importedLabel = `${result.imported} ${result.imported === 1 ? "record" : "records"} added`;
     const duplicateLabel = `${result.duplicates} ${result.duplicates === 1 ? "duplicate" : "duplicates"} skipped`;
     const rejectedLabel = `${result.rejected} invalid ${result.rejected === 1 ? "row" : "rows"} rejected`;
-    const existingIdsMessage = result.imported === 0 && result.duplicates > 0
-      ? " These Order IDs are already present in the system and were not counted again."
+    const duplicateMessage = result.duplicates
+      ? " Duplicate Order Numbers already exist in the system, this import session, or this file and were not counted again."
       : "";
-    const outcome = result.imported > 0 ? "Import successful" : "Import processed";
+    const reasons = (result.errors || []).slice(0, 2)
+      .map(({ rowNumber, errors }) => `Row ${rowNumber}: ${errors.join(", ")}`).join(" ");
+    const warningMessage = (result.warnings || []).length
+      ? ` ${result.warnings.join(" ")}` : "";
+    const reasonMessage = reasons
+      ? ` Rejection details: ${reasons}${result.errors.length > 2 ? " Additional invalid rows were also rejected." : ""}` : "";
     byId("importMessage").textContent =
-      `${outcome}: ${importedLabel}, ${duplicateLabel}, ${rejectedLabel}.${existingIdsMessage}`;
+      `Import complete: ${importedLabel}, ${duplicateLabel}, ${rejectedLabel}.${duplicateMessage}${warningMessage}${reasonMessage}`;
     byId("clearImportedButton").hidden = temporaryOrders.length === 0;
     if (result.imported > 0) await loadReport();
   } catch (error) {
