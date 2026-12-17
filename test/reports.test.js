@@ -126,19 +126,36 @@ test("xlsx parser selects the order worksheet, detects the supplied template, an
   const sheet = workbook.addWorksheet("Orders");
   sheet.addRows([
     ["JUSHERA PRINT SHOP"],
-    ["Daily report"],
+    ["Sales report"],
     [],
-    ["Order Number", "Order Date", "Customer Name", "Service", "Status", "Amount"],
-    ["EXT-9", "2026-04-12", "A Customer", "Posters", "Approved", 90]
+    ["Order Number", "Order Date", "Customer Name", "Service", "Status", "Amount"].map((text) => ({
+      richText: [{ text }]
+    })),
+    ...Array.from({ length: 10 }, (_, index) => [
+      `EXT-${index + 1}`, "2026-04-12", `Customer ${index + 1}`, "Posters",
+      index % 2 ? "Approved" : "Completed", (index + 1) * 10
+    ])
   ]);
   const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
   const rows = await imports.extractRows(buffer, "orders.xlsx");
   const parsed = imports.validateImportRows(rows, "orders.xlsx");
   assert.equal(parsed.mappingRequired, false);
-  assert.equal(parsed.validCount, 1);
-  assert.equal(parsed.records[0].orderNumber, "EXT-9");
+  assert.equal(parsed.headerRow, 4);
+  assert.equal(parsed.validCount, 10);
+  assert.equal(parsed.rejectedCount, 0);
+  assert.deepEqual(rows[3], ["Order Number", "Order Date", "Customer Name", "Service", "Status", "Amount"]);
+  assert.deepEqual(parsed.detectedColumns, {
+    orderNumber: "Order Number",
+    orderDate: "Order Date",
+    customerName: "Customer Name",
+    serviceName: "Service",
+    status: "Status",
+    amount: "Amount"
+  });
+  assert.equal(parsed.records[0].orderNumber, "EXT-1");
   assert.equal(parsed.detectedColumns.customerName, "Customer Name");
-  assert.equal(parsed.records[0].amount, 90);
+  assert.equal(parsed.records[0].amount, 10);
+  assert.equal(parsed.records[9].orderNumber, "EXT-10");
   await assert.rejects(imports.extractRows(buffer, "orders.xls"), /Only \.xlsx and \.csv/);
   await assert.rejects(imports.extractRows(Buffer.alloc(0), "orders.csv"), /non-empty/);
   await assert.rejects(imports.extractRows(Buffer.from("not a workbook"), "broken.xlsx"), /valid \.xlsx archive/);
@@ -310,16 +327,21 @@ test("CSV and XLSX preview-confirm workflows use DB reads and never write import
   };
   db.run = (...args) => { writes += 1; args.at(-1)?.(new Error("Unexpected database write")); };
   try {
+    const csvRows = Array.from({ length: 10 }, (_, index) =>
+      `CSV-${index + 1},2026-12-01,Customer ${index + 1},Cards,Pending,42.50`);
     const bytes = Buffer.from(
-      "Reference,Created Date,Product,Order Status,Total\r\nCSV-1,2026-12-01,Cards,Pending,42.50\r\n"
+      ["Order Number", "Order Date", "Customer Name", "Service", "Status", "Amount"].join(",") +
+      "\r\n" + csvRows.join("\r\n") + "\r\n"
     );
     const preview = await imports.createReportImportPreview(bytes, "orders.csv", 99);
-    assert.equal(preview.validCount, 1);
+    assert.equal(preview.validCount, 10);
     assert.equal(preview.records[0].orderNumber, "CSV-1");
     const result = await imports.confirmReportImport(
       bytes, "orders.csv", 99, preview.previewToken
     );
-    assert.equal(result.imported, 1);
+    assert.equal(result.imported, 10);
+    assert.equal(result.records.length, 10);
+    assert.equal(result.records[9].orderNumber, "CSV-10");
     assert.equal(result.records[0].amount, 42.5);
     assert.equal(writes, 0);
     assert.equal(reads.length, 4);
@@ -327,18 +349,23 @@ test("CSV and XLSX preview-confirm workflows use DB reads and never write import
     assert.match(reads[1], /imported_report_orders/);
 
     const workbook = new ExcelJS.Workbook();
-    workbook.addWorksheet("Orders").addRows([
-      ["Order Number", "Date", "Product", "Status", "Amount"],
-      ["XLSX-1", "2026-12-02", "Posters", "Approved", 75]
-    ]);
+    const xlsxRows = workbook.addWorksheet("Orders");
+    xlsxRows.addRow(["JUSHERA PRINT SHOP"]);
+    xlsxRows.addRow([]);
+    xlsxRows.addRow(["Order Number", "Order Date", "Customer Name", "Service", "Status", "Amount"]
+      .map((text) => ({ richText: [{ text }] })));
+    xlsxRows.addRows(Array.from({ length: 10 }, (_, index) => [
+      `XLSX-${index + 1}`, "2026-12-02", `Customer ${index + 1}`, "Posters", "Approved", 75
+    ]));
     const xlsx = Buffer.from(await workbook.xlsx.writeBuffer());
     const xlsxPreview = await imports.createReportImportPreview(xlsx, "orders.xlsx", 99);
-    assert.equal(xlsxPreview.validCount, 1);
+    assert.equal(xlsxPreview.validCount, 10);
     const xlsxResult = await imports.confirmReportImport(
       xlsx, "orders.xlsx", 99, xlsxPreview.previewToken
     );
-    assert.equal(xlsxResult.imported, 1);
+    assert.equal(xlsxResult.imported, 10);
     assert.equal(xlsxResult.records[0].orderNumber, "XLSX-1");
+    assert.equal(xlsxResult.records[9].orderNumber, "XLSX-10");
     assert.equal(writes, 0);
     assert.equal(reads.length, 8);
 
