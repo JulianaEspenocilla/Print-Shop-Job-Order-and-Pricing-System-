@@ -101,7 +101,13 @@ async function downloadReport(format) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `jushera-${currentReport.period}-report.${format}`;
+    if (format === "xlsx") {
+      const reportMonth = currentReport.filters.from?.slice(0, 7) ||
+        currentReport.filters.to?.slice(0, 7) || new Date().toISOString().slice(0, 7);
+      link.download = `Jushera_Sales_Report_${reportMonth}.xlsx`;
+    } else {
+      link.download = `jushera-${currentReport.period}-report.${format}`;
+    }
     link.click();
     URL.revokeObjectURL(url);
   } catch (error) {
