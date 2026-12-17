@@ -12,7 +12,7 @@ const aliases = {
   orderDate: ["order date", "date", "created date", "created at"],
   serviceName: ["service", "product", "product name", "item", "item name"],
   status: ["status", "order status"],
-  amount: ["amount", "total", "grand total", "price", "selling price"]
+  amount: ["amount", "amount not payment revenue", "total", "grand total", "price", "selling price"]
 };
 const fieldLabels = {
   orderNumber: "Order ID",
@@ -187,13 +187,17 @@ function normalizeHeader(value) {
   return String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
 }
 
+function normalizeOrderId(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
 function countRecords(preview) {
   preview.validCount = preview.records.filter((record) => record.errors.length === 0).length;
   preview.rejectedCount = preview.records.filter((record) => record.errors.length > 0).length;
   return preview;
 }
 
-export function validateImportRows(rawRows, filename = "import.csv", mapping = {}, referenceSeed = randomUUID()) {
+export function validateImportRows(rawRows, filename = "import.csv", mapping = {}) {
   if (rawRows.length < 2) throw fail(400, "The file must contain a header row and at least one order record.");
   let headerRowIndex = -1;
   let selectedHeaders = [];
@@ -212,16 +216,53 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
     }
   }
   if (headerRowIndex < 0) {
-    throw fail(400, "Could not identify order columns. Include a recognizable heading such as Order Number, Date, Product, Status, or Total.");
+    headerRowIndex = rawRows.findIndex((row) => row.some((value) => String(value ?? "").trim() !== ""));
+    if (headerRowIndex < 0 || headerRowIndex >= rawRows.length - 1) {
+      throw fail(400, "Could not find a header row followed by order records.");
+    }
+    selectedHeaders = rawRows[headerRowIndex].map((value, index) => ({
+      index, label: String(value ?? "").trim(), normalized: normalizeHeader(value)
+    }));
   }
 
+  const requiresManualMapping = highestScore === 0;
+  const manualFields = new Set();
   const candidates = Object.fromEntries(Object.entries(aliases).map(([field, names]) => [
     field,
-    selectedHeaders.filter((header) => names.includes(header.normalized))
+    (() => {
+      const matches = selectedHeaders.filter((header) => names.includes(header.normalized));
+      if (requiresManualMapping || (field === "orderNumber" && matches.length === 0)) {
+        manualFields.add(field);
+        return selectedHeaders.filter((header) => header.label);
+      }
+      return matches;
+    })()
   ]));
   const indexes = {};
   const mappingOptions = [];
   for (const [field, options] of Object.entries(candidates)) {
+    if (manualFields.has(field)) {
+      if (!Object.prototype.hasOwnProperty.call(mapping, field)) {
+        mappingOptions.push({
+          field,
+          label: fieldLabels[field],
+          manual: true,
+          candidates: options.map(({ index, label }) => ({
+            index,
+            header: label || `Column ${index + 1}`,
+            samples: rawRows.slice(headerRowIndex + 1, headerRowIndex + 4)
+              .map((row) => String(row[index] ?? "").trim()).filter(Boolean)
+          }))
+        });
+        continue;
+      }
+      const selectedIndex = mapping[field] === null ? null : Number(mapping[field]);
+      if (selectedIndex !== null && !options.some((option) => option.index === selectedIndex)) {
+        throw fail(400, `Choose one of the detected columns for ${fieldLabels[field]}.`);
+      }
+      if (selectedIndex !== null) indexes[field] = selectedIndex;
+      continue;
+    }
     if (!options.length) continue;
     if (options.length === 1) {
       indexes[field] = options[0].index;
@@ -231,6 +272,7 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
       mappingOptions.push({
         field,
         label: fieldLabels[field],
+        manual: requiresManualMapping,
         candidates: options.map(({ index, label }) => ({
           index,
           header: label || `Column ${index + 1}`,
@@ -268,10 +310,8 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
   const importDate = new Date().toISOString().slice(0, 10);
   const seen = new Set();
   const records = dataRows.map(({ cells, rowNumber }) => {
-    const suppliedOrderNumber = indexes.orderNumber === undefined
+    const orderNumber = indexes.orderNumber === undefined
       ? "" : String(cells[indexes.orderNumber] ?? "").trim();
-    const orderNumberGenerated = !suppliedOrderNumber;
-    const orderNumber = suppliedOrderNumber || `IMP-${referenceSeed}-${rowNumber}`;
     const dateText = indexes.orderDate === undefined ? "" : cells[indexes.orderDate];
     const orderDate = normalizeDate(dateText) || (String(dateText ?? "").trim() ? "" : importDate);
     const orderDateDefaulted = !String(dateText ?? "").trim();
@@ -285,7 +325,8 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
     const amountText = indexes.amount === undefined ? "" : String(cells[indexes.amount] ?? "").trim();
     const errors = [];
     const warnings = [];
-    if (orderNumber.length > 120) errors.push("Order ID must be at most 120 characters.");
+    if (!orderNumber) errors.push("Order ID is required; no ID was generated.");
+    else if (orderNumber.length > 120) errors.push("Order ID must be at most 120 characters.");
     if (!orderDate) errors.push("Order Date is not a valid date.");
     if (serviceName.length > 160) errors.push("Service must be at most 160 characters.");
     if (rawStatus && !allowedStatuses.has(status)) errors.push("Status does not match a supported system order status.");
@@ -297,15 +338,14 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
         amount = null;
       }
     }
-    if (orderNumberGenerated) warnings.push("Order ID was generated because the file did not provide one.");
     if (orderDateDefaulted) warnings.push(`Order Date defaulted to the import date (${importDate}).`);
     if (!suppliedService) warnings.push("Service was not provided.");
     if (!rawStatus) warnings.push("Status was not provided.");
-    const key = orderNumber.toLowerCase();
-    if (seen.has(key)) errors.push("Duplicate Order ID in this file.");
-    seen.add(key);
+    const key = normalizeOrderId(orderNumber);
+    if (key && seen.has(key)) errors.push("Duplicate Order ID in this file.");
+    if (key) seen.add(key);
     return {
-      rowNumber, orderNumber, orderNumberGenerated, orderDate, orderDateDefaulted,
+      rowNumber, orderNumber, orderDate, orderDateDefaulted,
       serviceName, status, amount, errors, warnings, source: "Imported"
     };
   });
@@ -313,9 +353,9 @@ export function validateImportRows(rawRows, filename = "import.csv", mapping = {
 }
 
 export function markExistingOrderIds(preview, existingIds) {
-  const existing = new Set(existingIds.map((id) => String(id).toLowerCase()));
+  const existing = new Set(existingIds.map(normalizeOrderId));
   for (const record of preview.records) {
-    if (record.orderNumber && existing.has(record.orderNumber.toLowerCase()) &&
+    if (record.orderNumber && existing.has(normalizeOrderId(record.orderNumber)) &&
         !record.errors.some((error) => error.includes("Duplicate Order ID") || error.includes("already exists"))) {
       record.errors.push("Order ID already exists in system or imported report records.");
     }
@@ -336,17 +376,17 @@ function mappingFingerprint(mapping, temporaryOrderIds) {
 }
 
 export async function inspectReportImport(buffer, filename, mapping = {}, temporaryOrderIds = []) {
-  const preview = validateImportRows(await extractRows(buffer, filename), filename, mapping, digest(buffer).slice(0, 16));
+  const preview = validateImportRows(await extractRows(buffer, filename), filename, mapping);
   if (preview.mappingRequired) return preview;
   const ids = preview.records.filter((record) => record.orderNumber).map((record) => record.orderNumber);
   if (ids.length) {
     const actual = await all(
-      "SELECT order_number FROM job_orders WHERE lower(order_number) = ANY($1::text[])",
-      [ids.map((id) => id.toLowerCase())]
+      "SELECT order_number FROM job_orders WHERE lower(btrim(order_number)) = ANY($1::text[])",
+      [ids.map(normalizeOrderId)]
     );
     const imported = await all(
-      "SELECT order_number FROM imported_report_orders WHERE lower(order_number) = ANY($1::text[])",
-      [ids.map((id) => id.toLowerCase())]
+      "SELECT order_number FROM imported_report_orders WHERE lower(btrim(order_number)) = ANY($1::text[])",
+      [ids.map(normalizeOrderId)]
     );
     markExistingOrderIds(preview, [...actual, ...imported].map((row) => row.order_number));
   }
