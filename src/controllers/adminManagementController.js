@@ -32,9 +32,11 @@ export async function exportExcelReport(req, res) {
   const baseReport = await getAdminReport(req.query);
   const report = mergeTemporaryReportOrders(baseReport, req.body?.temporaryOrders || []);
   const buffer = await createExcelReport(report);
+  const reportMonth = report.filters.from?.slice(0, 7) || report.filters.to?.slice(0, 7) ||
+    new Date().toISOString().slice(0, 7);
   res.set({
     "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "Content-Disposition": `attachment; filename="jushera-${report.period}-report.xlsx"`
+    "Content-Disposition": `attachment; filename="Jushera_Sales_Report_${reportMonth}.xlsx"`
   });
   return res.status(200).send(Buffer.from(buffer));
 }
