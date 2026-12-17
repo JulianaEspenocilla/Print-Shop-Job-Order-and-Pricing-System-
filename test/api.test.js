@@ -753,8 +753,9 @@ test("administrator payment confirmation, reports, and settings are live and rol
   assert.doesNotMatch(paymentPage, />Provider</);
   assert.doesNotMatch(paymentPage, /Awaiting verified Xendit callback/);
 
-  const badReport = await fetch(`${baseUrl}/api/admin/reports?period=yearly`, { headers });
-  assert.equal(badReport.status, 400);
+  const yearlyReport = await fetch(`${baseUrl}/api/admin/reports?period=yearly`, { headers });
+  assert.equal(yearlyReport.status, 200);
+  assert.equal((await yearlyReport.json()).period, "yearly");
   const report = await fetch(`${baseUrl}/api/admin/reports?period=daily`, { headers });
   assert.equal(report.status, 200);
   assert.ok((await report.json()).summary.total_orders >= 1);

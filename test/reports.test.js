@@ -131,14 +131,23 @@ const reportFixture = {
   ]
 };
 
-test("Excel report is a readable workbook with title, source labels, and totals", async () => {
+test("Excel report contains only the filtered sales summary with formatted totals", async () => {
   const bytes = await createExcelReport(reportFixture);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.from(bytes));
-  assert.equal(workbook.getWorksheet("Summary").getCell("A1").value, "Jushera Print Shop");
-  assert.equal(workbook.getWorksheet("Summary").getCell("B6").value, 2);
-  assert.equal(workbook.getWorksheet("Order Records").getCell("E7").value, "Imported");
-  assert.match(workbook.getWorksheet("Summary").getCell("B11").numFmt, /₱/);
+  assert.equal(workbook.worksheets.length, 1);
+  const sheet = workbook.worksheets[0];
+  assert.equal(sheet.name, "Sales Report Summary");
+  assert.equal(sheet.getCell("A1").value, "JUSHERA PRINT SHOP");
+  assert.equal(sheet.getCell("A2").value, "SALES REPORT");
+  assert.deepEqual(sheet.getRow(5).values.slice(1, 4), ["Period", "Orders", "Successful Sales"]);
+  assert.equal(sheet.getCell("A6").value.toISOString().slice(0, 10), "2026-01-01");
+  assert.equal(sheet.getCell("B6").value, 2);
+  assert.equal(sheet.getCell("C6").value, 250);
+  assert.deepEqual(sheet.getRow(7).values.slice(1, 4), ["TOTAL", 2, 250]);
+  assert.equal(sheet.getCell("B6").numFmt, "#,##0");
+  assert.equal(sheet.columnCount, 3);
+  assert.ok(sheet.getCell("C6").numFmt.includes(String.fromCodePoint(0x20b1)));
 });
 
 test("PDF report is generated as a multipage-capable PDF document", async () => {
@@ -191,8 +200,8 @@ test("temporary imports are included in filtered reports without changing succes
   assert.equal(report.popularServices.find((row) => row.service_name === "Banners").order_count, 1);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.from(await createExcelReport(report)));
-  assert.ok(workbook.getWorksheet("Order Records").getSheetValues()
-    .some((values) => values.includes("TEMP-1") && values.includes("Imported")));
+  assert.equal(workbook.worksheets.length, 1);
+  assert.deepEqual(workbook.worksheets[0].getRow(7).values.slice(1, 4), ["TOTAL", 3, 250]);
   const pdf = await createPdfReport(report);
   assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
   assert.throws(() => mergeTemporaryReportOrders(reportFixture, [{
@@ -200,6 +209,34 @@ test("temporary imports are included in filtered reports without changing succes
   }]), /invalid order date/);
 });
 
+test("Excel period labels and totals respect daily, weekly, monthly, and yearly grouping", async () => {
+  const cases = [
+    ["daily", "2026-12-12", "2026-12-12"],
+    ["weekly", "2026-W50", "Week 50, 2026"],
+    ["monthly", "2026-12", "2026-12-01"],
+    ["yearly", "2026", "2026"]
+  ];
+  for (const [period, key, label] of cases) {
+    const report = {
+      ...reportFixture,
+      period,
+      filters: { from: "2026-12-01", to: "2026-12-31" },
+      orderGroups: [{ period: key, order_count: 4 }],
+      salesGroups: [{ period: key, sales: 3 }]
+    };
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(await createExcelReport(report)));
+    const sheet = workbook.worksheets[0];
+    const value = sheet.getCell("A6").value;
+    assert.equal(value instanceof Date ? value.toISOString().slice(0, 10) : value, label);
+    assert.equal(sheet.getCell("B6").value, 4);
+    assert.equal(sheet.getCell("C6").value, 3);
+    assert.deepEqual(sheet.getRow(7).values.slice(1, 4), ["TOTAL", 4, 3]);
+    assert.match(sheet.getCell("A3").value, /Grouping:/);
+    assert.match(sheet.getCell("A3").value, /2026-12-01/);
+    assert.match(sheet.getCell("A3").value, /2026-12-31/);
+  }
+});
 test("xlsx importer finds Order Records after the summary sheet in a Jushera report export", async () => {
   const workbook = new ExcelJS.Workbook();
   workbook.addWorksheet("Summary").addRows([["Metric", "Value"], ["Total orders", 1]]);
