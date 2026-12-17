@@ -28,7 +28,7 @@ test("import validation accepts flexible columns and rejects invalid and duplica
   assert.match(preview.records[1].errors.join(" "), /Duplicate Order ID/);
   assert.match(preview.records[2].errors.join(" "), /valid date/);
   assert.match(preview.records[2].errors.join(" "), /non-negative/);
-  imports.markExistingOrderIds(preview, ["EXT-1", "ext-1"]);
+  imports.markExistingOrderIds(preview, [" EXT-1 ", "ext-1"]);
   assert.equal(preview.validCount, 0);
   assert.match(preview.records[0].errors.join(" "), /already exists/);
   const ambiguous = imports.validateImportRows([
@@ -50,14 +50,47 @@ test("import validation permits optional columns, skips empty rows, and defaults
     ["", "Completed"],
     ["", "Pending"],
     ["", ""]
-  ], "loose.csv", {}, "ab12");
-  assert.equal(preview.validCount, 2);
-  assert.match(preview.records[0].orderNumber, /^IMP-ab12-2$/);
-  assert.match(preview.records[1].orderNumber, /^IMP-ab12-3$/);
+  ], "loose.csv");
+  assert.equal(preview.validCount, 0);
+  assert.equal(preview.rejectedCount, 2);
+  assert.equal(preview.records[0].orderNumber, "");
+  assert.match(preview.records[0].errors.join(" "), /no ID was generated/);
   assert.equal(preview.records[0].serviceName, "Not Specified");
   assert.equal(preview.records[0].status, "Completed");
   assert.equal(preview.records[0].amount, null);
   assert.equal(preview.records[0].orderDateDefaulted, true);
+});
+
+test("unrecognized headers request manual mapping instead of silently misreading columns", () => {
+  const rows = [
+    ["Reference Code", "When Placed", "Description", "Stage", "Cost"],
+    ["NEW-1", "2026-12-01", "Flyers", "Pending", "35.00"]
+  ];
+  const pending = imports.validateImportRows(rows, "custom.csv");
+  assert.equal(pending.mappingRequired, true);
+  const mapping = Object.fromEntries(pending.mappingOptions.map((option) => [
+    option.field, option.candidates.find((candidate) => candidate.header === ({
+      orderNumber: "Reference Code", orderDate: "When Placed", serviceName: "Description",
+      status: "Stage", amount: "Cost"
+    })[option.field])?.index ?? null
+  ]));
+  const mapped = imports.validateImportRows(rows, "custom.csv", mapping);
+  assert.equal(mapped.validCount, 1);
+  assert.equal(mapped.records[0].orderNumber, "NEW-1");
+  assert.equal(mapped.records[0].amount, 35);
+});
+
+test("unrecognized Order ID header can be mapped when other columns are detected", () => {
+  const rows = [
+    ["Invoice #", "Order Date", "Service", "Status"],
+    ["NEW-2", "2026-12-02", "Cards", "Pending"]
+  ];
+  const pending = imports.validateImportRows(rows, "custom.csv");
+  assert.equal(pending.mappingRequired, true);
+  assert.deepEqual(pending.mappingOptions.map((option) => option.field), ["orderNumber"]);
+  const mapped = imports.validateImportRows(rows, "custom.csv", { orderNumber: 0 });
+  assert.equal(mapped.validCount, 1);
+  assert.equal(mapped.records[0].orderNumber, "NEW-2");
 });
 
 test("xlsx parser reads the first worksheet and rejects unsupported file extensions", async () => {
@@ -190,10 +223,15 @@ test("CSV and XLSX preview-confirm workflows use DB reads and never write import
   const originalAll = db.all;
   const originalRun = db.run;
   const reads = [];
+  const existingIds = new Set();
   let writes = 0;
   db.all = (sql, params, callback) => {
     reads.push(sql);
-    callback(null, []);
+    const rows = sql.includes("FROM job_orders")
+      ? [...existingIds].filter((id) => params[0].includes(id.trim().toLowerCase()))
+        .map((order_number) => ({ order_number }))
+      : [];
+    callback(null, rows);
   };
   db.run = (...args) => { writes += 1; args.at(-1)?.(new Error("Unexpected database write")); };
   try {
@@ -228,6 +266,19 @@ test("CSV and XLSX preview-confirm workflows use DB reads and never write import
     assert.equal(xlsxResult.records[0].orderNumber, "XLSX-1");
     assert.equal(writes, 0);
     assert.equal(reads.length, 8);
+
+    existingIds.add(" CSV-DUPE ");
+    const duplicateFile = Buffer.from("Order Number,Date,Service,Status\ncsv-dupe,2026-12-03,Cards,Pending\n");
+    const duplicatePreview = await imports.createReportImportPreview(duplicateFile, "duplicate.csv", 99);
+    assert.equal(duplicatePreview.validCount, 0);
+    const duplicateResult = await imports.confirmReportImport(
+      duplicateFile, "duplicate.csv", 99, duplicatePreview.previewToken
+    );
+    assert.equal(duplicateResult.imported, 0);
+    assert.equal(duplicateResult.duplicates, 1);
+    assert.equal(duplicateResult.rejected, 0);
+    assert.equal(duplicateResult.records.length, 0);
+    assert.equal(writes, 0);
   } finally {
     db.all = originalAll;
     db.run = originalRun;
