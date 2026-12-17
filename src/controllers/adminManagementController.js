@@ -25,12 +25,16 @@ export async function getReport(req, res) {
 
 export async function getReportWithTemporaryOrders(req, res) {
   const report = await getAdminReport(req.query);
-  return res.status(200).json(mergeTemporaryReportOrders(report, req.body?.temporaryOrders || []));
+  return res.status(200).json(mergeTemporaryReportOrders(
+    report, req.body?.temporaryOrders || [], req.body?.temporarySummaryRows || []
+  ));
 }
 
 export async function exportExcelReport(req, res) {
   const baseReport = await getAdminReport(req.query);
-  const report = mergeTemporaryReportOrders(baseReport, req.body?.temporaryOrders || []);
+  const report = mergeTemporaryReportOrders(
+    baseReport, req.body?.temporaryOrders || [], req.body?.temporarySummaryRows || []
+  );
   const buffer = await createExcelReport(report);
   const reportMonth = report.filters.from?.slice(0, 7) || report.filters.to?.slice(0, 7) ||
     new Date().toISOString().slice(0, 7);
@@ -43,7 +47,9 @@ export async function exportExcelReport(req, res) {
 
 export async function exportPdfReport(req, res) {
   const baseReport = await getAdminReport(req.query);
-  const report = mergeTemporaryReportOrders(baseReport, req.body?.temporaryOrders || []);
+  const report = mergeTemporaryReportOrders(
+    baseReport, req.body?.temporaryOrders || [], req.body?.temporarySummaryRows || []
+  );
   const buffer = await createPdfReport(report);
   res.set({
     "Content-Type": "application/pdf",
